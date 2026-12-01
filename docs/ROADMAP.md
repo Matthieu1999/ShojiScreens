@@ -20,7 +20,7 @@ These words are used in the interface, the documentation and the code.
 | Layout | A division of a monitor into zones. Defined in proportions, so it fits any monitor. |
 | Zone | One area of a layout. Zones are numbered part by part: columns left to right, and inside a column, top to bottom. |
 | Divider | A line between zones. Dragged in the layout editor. |
-| Favorite layouts | The layouts a monitor shows in its snap bar, in the user's order. |
+| Favorite layouts | The layouts the snap bar shows, in the user's order. All monitors share one list, unless a monitor has a list of its own. |
 | Snap bar | The bar that appears at the top of a monitor while a window is dragged there. |
 | Preset | A saved arrangement: which app goes in which zone of which monitor. |
 
@@ -33,7 +33,8 @@ These words are used in the interface, the documentation and the code.
 | Settings window in [Slint](https://slint.dev) | Native rendering, Rust only, small. Its free license requires the Slint attribution in the About page. |
 | Layouts are split trees | A monitor is split into columns or rows, and each part can be split again independently. Moving a divider moves only that divider, zones never overlap or leave gaps, and every Windows layout fits this model. |
 | No layout is restricted by monitor size | The user chooses. |
-| Our snap bar replaces the Windows one | Windows has no documented setting for its bar. We never change Windows settings ourselves: a button opens the right Windows Settings page so the user can turn the Windows bar off. |
+| Our snap bar replaces the Windows one | The owner asked for a switch in ShojiScreens itself. It writes the value Windows Settings uses (`EnableSnapBar`). Explorer only reads that value when it starts, so the switch offers to restart Explorer through the Restart Manager. This is the only Windows setting ShojiScreens changes, and only on the user's action. |
+| Snap bar thumbnails are at most 16:9 | At full proportions, an ultrawide monitor gives thin, stretched thumbnails. Portrait monitors keep portrait thumbnails. |
 | Presets: "Launch if not running" per app | One checkbox covers both "place open windows" and "open and place". |
 | Settings in `%APPDATA%\ShojiScreens\settings.json` | Shared by the background app, the settings window and the command line. Easy to back up. |
 | A per-user installer built with [Inno Setup](https://jrsoftware.org/isinfo.php) | No administrator rights needed. It gives a Start menu entry, which is how Windows search finds apps, and an uninstaller in Settings > Apps. |

@@ -1,4 +1,4 @@
-import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, SpinBox, Switch, TabWidget, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ScrollView, SpinBox, Switch, TabWidget, VerticalBox } from "std-widgets.slint";
 
 // Rectangles are fractions of the area they are drawn in.
 export struct Zone { x: float, y: float, w: float, h: float }
@@ -71,6 +71,21 @@ component Hint inherits Text {
     font-size: 12px;
 }
 
+component HelpSection inherits VerticalLayout {
+    in property <string> heading;
+    in property <string> body;
+    spacing: 4px;
+    Text {
+        text: root.heading;
+        font-size: 15px;
+        font-weight: 600;
+    }
+    Text {
+        text: root.body;
+        wrap: word-wrap;
+    }
+}
+
 component Title inherits Text {
     font-size: 16px;
     font-weight: 600;
@@ -86,16 +101,22 @@ export component SettingsWindow inherits Window {
     min-height: 540px;
     background: Palette.background;
 
-    // Monitors
+    // Monitors. Switches and check boxes are bound both ways, so that selecting another
+    // monitor still updates them after the user has clicked them.
     in property <[MonitorItem]> monitors;
     in property <float> arrangement-ratio: 16 / 9;
     in property <int> selected-monitor;
+    in property <string> monitor-title;
     in property <float> monitor-ratio: 16 / 9;
-    in property <bool> monitor-snap-bar;
+    // Thumbnails are never wider than 16:9, like the snap bar's.
+    in property <float> thumb-ratio: 16 / 9;
+    in-out property <bool> monitor-snap-bar;
+    in-out property <bool> monitor-own-favorites;
     in property <[LayoutItem]> favorites;
     in property <[string]> layout-names;
     callback select-monitor(int);
     callback set-snap-bar(bool);
+    callback set-own-favorites(bool);
     callback move-favorite(int, int);
     callback remove-favorite(int);
     callback add-favorite(int);
@@ -121,12 +142,15 @@ export component SettingsWindow inherits Window {
     callback delete-layout();
 
     // General
-    in property <bool> start-with-windows;
-    in property <bool> windows-bar-on;
+    in-out property <bool> start-with-windows;
+    in-out property <bool> windows-bar;
+    in property <bool> explorer-restart-needed;
+    in property <bool> explorer-restarting;
     in property <string> version;
     in property <string> error;
     callback set-start-with-windows(bool);
-    callback open-windows-settings();
+    callback set-windows-bar(bool);
+    callback restart-explorer();
 
     // Presets
     in property <[string]> presets;
@@ -202,25 +226,36 @@ export component SettingsWindow inherits Window {
                     }
                     VerticalBox {
                         width: 420px;
+                        Title { text: root.monitor-title; }
                         HorizontalLayout {
                             spacing: 8px;
-                            Title {
-                                text: @tr("Snap bar on monitor {}", root.selected-monitor + 1);
+                            Text {
+                                text: @tr("Show the snap bar on this monitor");
                                 horizontal-stretch: 1;
                                 vertical-alignment: center;
                             }
                             Switch {
-                                checked: root.monitor-snap-bar;
+                                checked <=> root.monitor-snap-bar;
+                                accessible-label: @tr("Show the snap bar on this monitor");
                                 toggled => { root.set-snap-bar(self.checked); }
                             }
                         }
-                        Hint { text: @tr("Drag a window to the top of this monitor to see these layouts, in this order. Drop it on a zone to place it there."); }
+                        CheckBox {
+                            text: @tr("Use its own layouts on this monitor");
+                            checked <=> root.monitor-own-favorites;
+                            toggled => { root.set-own-favorites(self.checked); }
+                        }
+                        Hint {
+                            text: root.monitor-own-favorites
+                                ? @tr("These layouts show only in this monitor's snap bar, in this order.")
+                                : @tr("These layouts show in the snap bar of every monitor without its own layouts, in this order.");
+                        }
                         ListView {
                             vertical-stretch: 1;
                             for f[i] in root.favorites: HorizontalBox {
                                 Thumb {
                                     zones: f.zones;
-                                    ratio: root.monitor-ratio;
+                                    ratio: root.thumb-ratio;
                                     width: 120px;
                                 }
                                 Text {
@@ -282,7 +317,7 @@ export component SettingsWindow inherits Window {
                                     spacing: 12px;
                                     Thumb {
                                         zones: l.zones;
-                                        ratio: root.monitor-ratio;
+                                        ratio: root.thumb-ratio;
                                         width: 84px;
                                         y: (parent.height - self.height) / 2;
                                     }
@@ -640,7 +675,8 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center;
                             }
                             Switch {
-                                checked: root.start-with-windows;
+                                checked <=> root.start-with-windows;
+                                accessible-label: @tr("Start ShojiScreens with Windows");
                                 toggled => { root.set-start-with-windows(self.checked); }
                             }
                         }
@@ -649,17 +685,35 @@ export component SettingsWindow inherits Window {
                         title: @tr("Windows snap bar");
                         VerticalLayout {
                             spacing: 8px;
-                            Text {
-                                wrap: word-wrap;
-                                text: root.windows-bar-on
-                                    ? @tr("The Windows snap bar is on. It appears over the ShojiScreens bar when you drag a window to the top of the screen. Turn off \"Show snap layouts when I drag a window to the top of my screen\".")
-                                    : @tr("The Windows snap bar is off. Only the ShojiScreens bar appears.");
-                            }
                             HorizontalLayout {
-                                alignment: start;
-                                Button {
-                                    text: @tr("Open Windows Settings");
-                                    clicked => { root.open-windows-settings(); }
+                                spacing: 8px;
+                                Text {
+                                    text: @tr("Show snap layouts when I drag a window to the top of my screen");
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                Switch {
+                                    checked <=> root.windows-bar;
+                                    accessible-label: @tr("Show snap layouts when I drag a window to the top of my screen");
+                                    toggled => { root.set-windows-bar(self.checked); }
+                                }
+                            }
+                            Hint { text: @tr("This Windows setting draws the Windows snap bar at the same place as the ShojiScreens bar, over it. Keep it off to use ShojiScreens."); }
+                            if root.explorer-restart-needed: VerticalLayout {
+                                spacing: 8px;
+                                Text {
+                                    wrap: word-wrap;
+                                    text: @tr("Windows applies this change when Explorer restarts. The taskbar disappears for a moment, and File Explorer windows close.");
+                                }
+                                HorizontalLayout {
+                                    alignment: start;
+                                    Button {
+                                        text: root.explorer-restarting ? @tr("Restarting Explorer…") : @tr("Restart Explorer now");
+                                        enabled: !root.explorer-restarting;
+                                        primary: true;
+                                        clicked => { root.restart-explorer(); }
+                                    }
                                 }
                             }
                         }
@@ -673,6 +727,46 @@ export component SettingsWindow inherits Window {
                             AboutSlint {
                                 preferred-height: 120px;
                             }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: @tr("Help");
+                help := ScrollView {
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        width: help.visible-width;
+                        padding: 16px;
+                        spacing: 16px;
+                        HelpSection {
+                            heading: @tr("Place a window");
+                            body: @tr("Drag a window by its title bar to the top of a monitor. The snap bar appears with your layouts. Hover a zone: it lights up, and a preview shows where the window will go. Release the mouse to place the window there. To cancel, move away from the bar or press Escape.");
+                        }
+                        HelpSection {
+                            heading: @tr("Choose the layouts of the snap bar");
+                            body: @tr("In Monitors, add, remove and reorder the layouts of the snap bar. All monitors share them; tick \"Use its own layouts on this monitor\" to give a monitor a list of its own. You can also turn the snap bar off on a monitor.");
+                        }
+                        HelpSection {
+                            heading: @tr("Create your own layouts");
+                            body: @tr("In Layouts, create a grid or duplicate a layout, then shape it in the editor. Drag a line to resize the zones next to it: lines stick to halves, thirds and quarters, and holding Alt while you grab one places it freely. Select a zone to split it into columns or rows, or to remove it. Built-in layouts cannot be changed. Every change is saved at once.");
+                        }
+                        HelpSection {
+                            heading: @tr("Place several apps at once");
+                            body: @tr("In Presets, list apps with their monitor, layout and zone, then activate the preset from this window or from the tray icon menu. Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started first.");
+                        }
+                        HelpSection {
+                            heading: @tr("The tray icon");
+                            body: @tr("ShojiScreens runs in the notification area, next to the clock. Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it.");
+                        }
+                        HelpSection {
+                            heading: @tr("Command line, Stream Deck and shortcuts");
+                            body: @tr("Any tool that starts a program can place windows: shojiscreens snap <layout> <zone> places the window in front, with --monitor <n> for another monitor and --app <exe> --launch for a given app. shojiscreens preset <name> activates a preset, and shojiscreens list shows the layout ids and the monitor numbers.");
+                        }
+                        HelpSection {
+                            heading: @tr("Good to know");
+                            body: @tr("Windows draws its own snap bar at the same place: turn it off in General. Windows of apps running as administrator cannot be moved. Your settings are stored in %APPDATA%\\ShojiScreens\\settings.json.");
                         }
                     }
                 }

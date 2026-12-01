@@ -143,7 +143,7 @@ fn start() -> windows::core::Result<HWINEVENTHOOK> {
                 Some((
                     tr("Two snap bars"),
                     tr(
-                        "The Windows snap bar is on and appears next to the ShojiScreens bar. Click here to turn it off in Windows Settings.",
+                        "The Windows snap bar is on and covers the ShojiScreens bar. Click here to turn it off: Explorer restarts for a moment.",
                     ),
                 )),
             );
@@ -305,7 +305,14 @@ unsafe extern "system" fn app_proc(
                         show_menu(hwnd, paused, &preset_names());
                     }
                 }
-                NIN_BALLOONUSERCLICK => system::open_multitasking_settings(),
+                // Explorer must restart to apply it; in a thread, so the tray icon comes back.
+                NIN_BALLOONUSERCLICK => {
+                    std::thread::spawn(|| {
+                        if system::set_windows_snap_bar(false).is_ok() {
+                            let _ = system::restart_explorer();
+                        }
+                    });
+                }
                 _ => {}
             },
             WM_COMMAND => match wparam.0 & 0xFFFF {

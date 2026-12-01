@@ -116,12 +116,12 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
     show_general(&ui);
     wire(&ui, &state);
 
-    // The user may turn the Windows snap bar off in Windows Settings while this window is open.
+    // The user may change the Windows snap bar in Windows Settings while this window is open.
     let weak = ui.as_weak();
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_secs(2), move || {
         if let Some(ui) = weak.upgrade() {
-            ui.set_windows_bar_on(system::windows_snap_bar_on());
+            ui.set_windows_bar(system::windows_snap_bar_setting());
         }
     });
     ui.run()
@@ -159,21 +159,33 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_monitors(ui, s);
     });
-    on!(on_move_favorite, |ui, s, i, delta| {
+    on!(on_set_own_favorites, |ui, s, own| {
+        let common = s.settings.favorites.clone();
         if let Some(m) = s.monitor_settings() {
+            m.own_favorites = Some(own);
+            // A new own list starts as a copy of the common one.
+            if own && m.favorites.is_empty() {
+                m.favorites = common;
+            }
+        }
+        save(ui, s);
+        show_monitors(ui, s);
+    });
+    on!(on_move_favorite, |ui, s, i, delta| {
+        if let Some(list) = s.favorites_mut() {
             let (i, j) = (i as usize, (i + delta) as usize);
-            if i < m.favorites.len() && j < m.favorites.len() {
-                m.favorites.swap(i, j);
+            if i < list.len() && j < list.len() {
+                list.swap(i, j);
             }
         }
         save(ui, s);
         show_monitors(ui, s);
     });
     on!(on_remove_favorite, |ui, s, i| {
-        if let Some(m) = s.monitor_settings()
-            && (i as usize) < m.favorites.len()
+        if let Some(list) = s.favorites_mut()
+            && (i as usize) < list.len()
         {
-            m.favorites.remove(i as usize);
+            list.remove(i as usize);
         }
         save(ui, s);
         show_monitors(ui, s);
@@ -187,10 +199,10 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         else {
             return;
         };
-        if let Some(m) = s.monitor_settings()
-            && !m.favorites.contains(&id)
+        if let Some(list) = s.favorites_mut()
+            && !list.contains(&id)
         {
-            m.favorites.push(id);
+            list.push(id);
         }
         save(ui, s);
         show_monitors(ui, s);
@@ -290,9 +302,33 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
         show_general(ui);
     });
-    on!(on_open_windows_settings, |_ui, _s| {
-        system::open_multitasking_settings();
+    on!(on_set_windows_bar, |ui, _s, on| {
+        match system::set_windows_snap_bar(on) {
+            Ok(()) => ui.set_explorer_restart_needed(true),
+            Err(e) => ui.set_error(e.into()),
+        }
+        show_general(ui);
     });
+    {
+        // Restarting Explorer takes a few seconds: off the UI thread, so the window stays live.
+        let weak = ui.as_weak();
+        ui.on_restart_explorer(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_explorer_restarting(true);
+            }
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = system::restart_explorer();
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_explorer_restarting(false);
+                    match result {
+                        Ok(()) => ui.set_explorer_restart_needed(false),
+                        Err(e) => ui.set_error(e.into()),
+                    }
+                });
+            });
+        });
+    }
 
     on!(on_select_preset, |ui, s, i| {
         s.preset = Some(i as usize);
@@ -525,30 +561,57 @@ impl State {
         self.settings.layouts.iter_mut().find(|l| l.id == id)
     }
 
-    /// The selected monitor's settings, created on first change. Favorites that no longer
-    /// exist are dropped, so indices match what the window shows.
+    /// The selected monitor's settings, created on first change.
     fn monitor_settings(&mut self) -> Option<&mut MonitorSettings> {
         let monitor = self.monitors.get(self.monitor)?;
-        let existing: Vec<String> = self
-            .settings
-            .all_layouts()
-            .into_iter()
-            .map(|l| l.id)
-            .collect();
         let m = self
             .settings
             .monitors
             .entry(monitor.id.clone())
             .or_default();
         m.name = monitor.name.clone();
-        m.favorites.retain(|f| existing.contains(f));
+        // Written out, so that editing a list back to the defaults keeps it the monitor's own.
+        m.own_favorites = Some(m.uses_own_favorites());
         Some(m)
+    }
+
+    /// The list the Monitors tab edits: the selected monitor's own list, or the common one.
+    /// Layouts that no longer exist are dropped, so indices match what the window shows.
+    fn favorites_mut(&mut self) -> Option<&mut Vec<String>> {
+        let existing: Vec<String> = self
+            .settings
+            .all_layouts()
+            .into_iter()
+            .map(|l| l.id)
+            .collect();
+        let list = if self.monitor_settings()?.uses_own_favorites() {
+            &mut self.monitor_settings()?.favorites
+        } else {
+            &mut self.settings.favorites
+        };
+        list.retain(|f| existing.contains(f));
+        Some(list)
     }
 
     fn work_ratio(&self) -> f32 {
         self.monitors.get(self.monitor).map_or(16.0 / 9.0, |m| {
             (m.work.right - m.work.left) as f32 / (m.work.bottom - m.work.top).max(1) as f32
         })
+    }
+}
+
+/// Thumbnails are never wider than 16:9, so they stay readable on ultrawide monitors.
+/// Portrait monitors keep portrait thumbnails.
+fn thumb_ratio(ratio: f32) -> f32 {
+    ratio.min(16.0 / 9.0)
+}
+
+impl State {
+    fn monitor_title(&self) -> String {
+        self.monitors
+            .get(self.monitor)
+            .map(|m| format!("{} · {}", m.number, m.name))
+            .unwrap_or_default()
     }
 }
 
@@ -636,10 +699,10 @@ fn entry_view(e: &Entry, s: &State, all: &[Layout]) -> EntryView {
     } else {
         0
     };
-    let ratio = monitor.map_or(16.0 / 9.0, |m| {
+    let ratio = thumb_ratio(monitor.map_or(16.0 / 9.0, |m| {
         let w = s.monitors[m].work;
         (w.right - w.left) as f32 / (w.bottom - w.top).max(1) as f32
-    });
+    }));
     EntryView {
         app: e.app.clone().into(),
         title: e.title.clone().into(),
@@ -684,13 +747,17 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
     ui.set_arrangement_ratio(w / h);
     ui.set_selected_monitor(s.monitor as i32);
     ui.set_monitor_ratio(s.work_ratio());
+    ui.set_thumb_ratio(thumb_ratio(s.work_ratio()));
+    ui.set_monitor_title(s.monitor_title().into());
 
     let id = s
         .monitors
         .get(s.monitor)
         .map(|m| m.id.as_str())
         .unwrap_or("");
-    ui.set_monitor_snap_bar(s.settings.monitor(id).snap_bar);
+    let monitor = s.settings.monitor(id);
+    ui.set_monitor_snap_bar(monitor.snap_bar);
+    ui.set_monitor_own_favorites(monitor.uses_own_favorites());
     let favorites: Vec<LayoutItem> = s
         .settings
         .favorites(id)
@@ -763,7 +830,7 @@ fn show_editor(ui: &SettingsWindow, s: &mut State) {
 
 fn show_general(ui: &SettingsWindow) {
     ui.set_start_with_windows(system::starts_with_windows());
-    ui.set_windows_bar_on(system::windows_snap_bar_on());
+    ui.set_windows_bar(system::windows_snap_bar_setting());
 }
 
 fn item(l: &Layout, builtin: bool) -> LayoutItem {

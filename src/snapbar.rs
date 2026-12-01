@@ -266,7 +266,9 @@ fn inflate(r: RECT, d: i32) -> RECT {
 fn geometry(count: usize, area: RECT, work: RECT, scale: f64) -> (RECT, Vec<RECT>) {
     let n = count as i32;
     let (pad, gap) = (px(10.0, scale), px(18.0, scale));
-    let ratio = f64::from(work.right - work.left) / f64::from(work.bottom - work.top);
+    // Never wider than 16:9: on an ultrawide monitor, full proportions make thin, stretched thumbnails.
+    let ratio =
+        (f64::from(work.right - work.left) / f64::from(work.bottom - work.top)).min(16.0 / 9.0);
     let mut h = px(72.0, scale);
     let mut w = (f64::from(h) * ratio).round() as i32;
     let width = |w: i32| n * w + (n - 1) * gap + 2 * pad;
@@ -411,7 +413,19 @@ mod tests {
             assert!(t.left >= bar.left && t.right <= bar.right);
             assert!(t.top >= bar.top && t.bottom <= bar.bottom);
             assert_eq!(t.bottom - t.top, 72);
+            assert_eq!(t.right - t.left, 128, "16:9 on a 32:9 monitor");
         }
+    }
+
+    #[test]
+    fn portrait_monitors_keep_portrait_thumbnails() {
+        let portrait = RECT {
+            right: 1080,
+            bottom: 1920,
+            ..AREA
+        };
+        let (_, thumbs) = geometry(2, portrait, portrait, 1.0);
+        assert_eq!(thumbs[0].right - thumbs[0].left, 41);
     }
 
     #[test]
