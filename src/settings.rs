@@ -7,17 +7,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Layout};
 
-/// Favorite layouts of a monitor the user has not configured yet.
+/// The snap bar's layouts until the user changes them.
 const DEFAULT_FAVORITES: [&str; 4] = ["columns-2", "wide-center", "columns-4", "grid-2x2"];
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+fn default_favorites() -> Vec<String> {
+    DEFAULT_FAVORITES.map(String::from).to_vec()
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The user's own layouts. Built-in layouts are not stored.
     pub layouts: Vec<Layout>,
+    /// Layout ids of the snap bar, in order, on every monitor without its own list.
+    pub favorites: Vec<String>,
     /// Per-monitor settings, by monitor id.
     pub monitors: BTreeMap<String, MonitorSettings>,
     pub presets: Vec<Preset>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            layouts: Vec::new(),
+            favorites: default_favorites(),
+            monitors: BTreeMap::new(),
+            presets: Vec::new(),
+        }
+    }
 }
 
 /// A saved arrangement: which app goes in which zone of which monitor.
@@ -50,8 +67,12 @@ pub struct Entry {
 pub struct MonitorSettings {
     /// Last known name, to recognise a disconnected monitor.
     pub name: String,
-    /// Layout ids shown in the snap bar, in order. Unknown ids are skipped.
+    /// This monitor's own snap bar layouts, used when `own_favorites` is on.
     pub favorites: Vec<String>,
+    /// Whether this monitor uses its own list instead of the common one. Files written before
+    /// the common list existed lack it: a monitor whose list was changed then keeps it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_favorites: Option<bool>,
     pub snap_bar: bool,
 }
 
@@ -59,9 +80,17 @@ impl Default for MonitorSettings {
     fn default() -> Self {
         MonitorSettings {
             name: String::new(),
-            favorites: DEFAULT_FAVORITES.map(String::from).to_vec(),
+            favorites: default_favorites(),
+            own_favorites: None,
             snap_bar: true,
         }
+    }
+}
+
+impl MonitorSettings {
+    pub fn uses_own_favorites(&self) -> bool {
+        self.own_favorites
+            .unwrap_or_else(|| self.favorites != DEFAULT_FAVORITES)
     }
 }
 
@@ -128,10 +157,10 @@ impl Settings {
         let layout = &mut self.layouts[i];
         layout.name = name.into();
         layout.id = new_id.clone();
-        for m in self.monitors.values_mut() {
-            for f in m.favorites.iter_mut().filter(|f| *f == id) {
-                *f = new_id.clone();
-            }
+        let lists = std::iter::once(&mut self.favorites)
+            .chain(self.monitors.values_mut().map(|m| &mut m.favorites));
+        for f in lists.flatten().filter(|f| *f == id) {
+            *f = new_id.clone();
         }
         for e in self.presets.iter_mut().flat_map(|p| &mut p.entries) {
             if e.layout == id {
@@ -166,6 +195,7 @@ impl Settings {
     /// Deletes a custom layout and removes it from the favorites.
     pub fn delete_layout(&mut self, id: &str) {
         self.layouts.retain(|l| l.id != id);
+        self.favorites.retain(|f| f != id);
         for m in self.monitors.values_mut() {
             m.favorites.retain(|f| f != id);
         }
@@ -230,11 +260,17 @@ impl Settings {
     }
 
     /// The favorite layouts of a monitor that still exist, in order.
+    /// The snap bar layouts of a monitor that still exist, in order: its own list if it has one,
+    /// the common list otherwise.
     pub fn favorites(&self, monitor_id: &str) -> Vec<Layout> {
+        let monitor = self.monitor(monitor_id);
+        let ids = if monitor.uses_own_favorites() {
+            &monitor.favorites
+        } else {
+            &self.favorites
+        };
         let all = self.all_layouts();
-        self.monitor(monitor_id)
-            .favorites
-            .iter()
+        ids.iter()
             .filter_map(|id| all.iter().find(|l| &l.id == id).cloned())
             .collect()
     }
@@ -352,11 +388,47 @@ mod tests {
             "m".into(),
             MonitorSettings {
                 favorites: vec!["mine".into(), "deleted".into(), "rows-2".into()],
+                own_favorites: Some(true),
                 ..Default::default()
             },
         );
         let ids: Vec<_> = s.favorites("m").into_iter().map(|l| l.id).collect();
         assert_eq!(ids, ["mine", "rows-2"]);
+    }
+
+    #[test]
+    fn monitors_share_the_common_list_unless_they_have_their_own() {
+        let mut s = with_custom("mine");
+        s.favorites = vec!["mine".into(), "rows-2".into()];
+        let ids = |s: &Settings, m: &str| -> Vec<String> {
+            s.favorites(m).into_iter().map(|l| l.id).collect()
+        };
+        assert_eq!(ids(&s, "any"), ["mine", "rows-2"]);
+        s.monitors.insert(
+            "own".into(),
+            MonitorSettings {
+                favorites: vec!["columns-3".into()],
+                own_favorites: Some(true),
+                ..Default::default()
+            },
+        );
+        assert_eq!(ids(&s, "own"), ["columns-3"]);
+        s.monitors.get_mut("own").unwrap().own_favorites = Some(false);
+        assert_eq!(ids(&s, "own"), ["mine", "rows-2"]);
+    }
+
+    #[test]
+    fn older_files_keep_the_lists_that_were_changed() {
+        // Written before the common list: no `favorites` at the top, no `own_favorites`.
+        let old = r#"{ "monitors": {
+            "changed": { "favorites": ["columns-2", "rows-3"], "snap_bar": true },
+            "untouched": { "favorites": ["columns-2", "wide-center", "columns-4", "grid-2x2"] }
+        } }"#;
+        let s = Settings::load_from(&temp_file("old.json", old)).unwrap();
+        assert!(s.monitor("changed").uses_own_favorites());
+        assert_eq!(s.favorites("changed").len(), 2);
+        assert!(!s.monitor("untouched").uses_own_favorites());
+        assert_eq!(s.favorites, DEFAULT_FAVORITES);
     }
 
     #[test]

@@ -31,9 +31,11 @@ ShojiScreens stays in the notification area and uses almost no memory.
 
 Right-click the tray icon to pause ShojiScreens or quit it.
 
-Windows has its own snap bar at the same place. ShojiScreens notifies you when it is on.
-Turn it off in Settings > System > Multitasking > Snap windows:
-"Show snap layouts when I drag a window to the top of my screen".
+Windows has its own snap bar at the same place, drawn over the ShojiScreens one. ShojiScreens
+notifies you when it is on.
+- **Turning it off:** click the notification, or use the switch in the General tab.
+- **Explorer restarts:** Windows only applies the change once Explorer restarts. ShojiScreens
+  restarts it for you, so the taskbar disappears for a moment and File Explorer windows close.
 
 ## Settings
 
@@ -42,8 +44,10 @@ or launch ShojiScreens again from the Start menu while it runs.
 
 ![The Layouts tab: the layout list, and the editor showing a custom layout with four zones](docs/images/layout-editor.png)
 
-- **Monitors**: your monitors as Windows arranges them. For each one, turn its snap bar on or off,
-  and choose its favorite layouts and their order.
+- **Monitors**: your monitors as Windows arranges them, and the layouts of the snap bar, in order.
+  - All monitors share one list.
+  - Tick "Use its own layouts on this monitor" to give a monitor a list of its own.
+  - Each monitor's snap bar can also be turned off.
 - **Layouts**: the built-in layouts and your own.
   - Create a grid of up to 8 × 8, or duplicate any layout.
   - In the editor, drag a line to resize the zones next to it. Each column's rows move on their own.
@@ -51,7 +55,8 @@ or launch ShojiScreens again from the Start menu while it runs.
   - Select a zone to split it into columns or rows, or to remove it.
   - Changes are saved as you make them.
 - **Presets**: see below.
-- **General**: start with Windows, the Windows snap bar status, and About.
+- **General**: start with Windows, the Windows snap bar switch, and About.
+- **Help**: how each part of ShojiScreens works.
 
 The settings window runs in its own process and uses no memory once closed.
 
@@ -131,13 +136,16 @@ The settings window writes `%APPDATA%\ShojiScreens\settings.json`, which can als
 A layout splits the monitor into `columns` or `rows`. Each part has a relative `size`, and is a zone
 unless it has its own `split`.
 
-Each monitor's snap bar is set in the same file, by monitor id (from `shojiscreens list --json`).
-A monitor without settings shows `columns-2`, `wide-center`, `columns-4` and `grid-2x2`.
+The snap bar's layouts are in the same file.
+- `favorites` is the list all monitors share. By default it holds `columns-2`, `wide-center`,
+  `columns-4` and `grid-2x2`.
+- A monitor gets its own list with `own_favorites`, by monitor id (from `shojiscreens list --json`).
 
 ```json
 {
+  "favorites": ["wide-center", "main-and-side", "grid-3x2"],
   "monitors": {
-    "<monitor id>": { "favorites": ["wide-center", "main-and-side", "grid-3x2"], "snap_bar": true }
+    "<monitor id>": { "own_favorites": true, "favorites": ["rows-2"], "snap_bar": true }
   }
 }
 ```

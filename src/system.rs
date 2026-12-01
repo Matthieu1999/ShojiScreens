@@ -1,13 +1,17 @@
-//! Windows settings that ShojiScreens reads but never changes: theme, accent color, Snap.
+//! Windows settings ShojiScreens uses: theme, accent color, Snap, startup.
+//! It changes only the Windows snap bar setting, and only when the user asks.
 
-use windows::Win32::Foundation::COLORREF;
+use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
-    RegSetKeyValueW,
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+    RegGetValueW, RegSetKeyValueW,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL};
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::Win32::System::RestartManager::{
+    CCH_RM_SESSION_KEY, RmEndSession, RmForceShutdown, RmRegisterResources, RmRestart, RmShutdown,
+    RmStartSession,
+};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 const PERSONALIZE: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 
@@ -41,28 +45,72 @@ pub fn taskbar_is_light() -> bool {
     reg_dword(PERSONALIZE, w!("SystemUsesLightTheme")) == Some(1)
 }
 
+const ADVANCED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+const SNAP_BAR: PCWSTR = w!("EnableSnapBar");
+
 /// The Windows snap bar shows when Snap is on and its top-of-screen option is not turned off.
 pub fn windows_snap_bar_on() -> bool {
     let snap_on = reg_string(w!(r"Control Panel\Desktop"), w!("WindowArrangementActive"))
         .is_none_or(|v| v != "0");
-    let bar_on = reg_dword(
-        w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
-        w!("EnableSnapBar"),
-    ) != Some(0);
-    snap_on && bar_on
+    snap_on && windows_snap_bar_setting()
 }
 
-/// Opens Settings > System > Multitasking, where the user turns the Windows snap bar off.
-pub fn open_multitasking_settings() {
+/// The "Show snap layouts when I drag a window to the top of my screen" Windows setting.
+/// It is on when the value is missing.
+pub fn windows_snap_bar_setting() -> bool {
+    reg_dword(ADVANCED, SNAP_BAR) != Some(0)
+}
+
+/// Changes the Windows setting, as the Windows Settings checkbox does. Explorer only reads it
+/// again when it restarts: see `restart_explorer`.
+pub fn set_windows_snap_bar(on: bool) -> Result<(), String> {
+    let value = u32::from(on);
     unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            w!("ms-settings:multitasking"),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        );
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            ADVANCED,
+            SNAP_BAR,
+            REG_DWORD.0,
+            Some((&raw const value).cast()),
+            size_of::<u32>() as u32,
+        )
+    }
+    .ok()
+    .map_err(|e| format!("cannot change the Windows snap bar setting: {e}"))
+}
+
+/// Closes Explorer and starts it again through the Restart Manager, as installers do, so that
+/// it reads its settings again. The taskbar disappears for a moment, and File Explorer windows
+/// close. It blocks for a few seconds.
+pub fn restart_explorer() -> Result<(), String> {
+    let windows = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    let explorer = HSTRING::from(format!(r"{windows}\explorer.exe"));
+    let fail = |step: &str, e: WIN32_ERROR| format!("cannot restart Explorer ({step}): {e:?}");
+    unsafe {
+        let mut session = 0;
+        let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
+        let status = RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr()));
+        if status != ERROR_SUCCESS {
+            return Err(fail("start", status));
+        }
+        let result = (|| {
+            let files = [PCWSTR(explorer.as_ptr())];
+            let status = RmRegisterResources(session, Some(&files), None, None);
+            if status != ERROR_SUCCESS {
+                return Err(fail("register", status));
+            }
+            let status = RmShutdown(session, RmForceShutdown.0 as u32, None);
+            if status != ERROR_SUCCESS {
+                return Err(fail("close", status));
+            }
+            let status = RmRestart(session, None, None);
+            if status != ERROR_SUCCESS {
+                return Err(fail("start again", status));
+            }
+            Ok(())
+        })();
+        let _ = RmEndSession(session);
+        result
     }
 }
 

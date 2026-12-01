@@ -37,8 +37,8 @@ fn translate(english: &'static str, french: bool) -> &'static str {
         "Quit" => "Quitter",
         "ShojiScreens (paused)" => "ShojiScreens (suspendu)",
         "Two snap bars" => "Deux barres d’ancrage",
-        "The Windows snap bar is on and appears next to the ShojiScreens bar. Click here to turn it off in Windows Settings." => {
-            "La barre d’ancrage de Windows est activée et apparaît à côté de celle de ShojiScreens. Cliquez ici pour la désactiver dans les Paramètres Windows."
+        "The Windows snap bar is on and covers the ShojiScreens bar. Click here to turn it off: Explorer restarts for a moment." => {
+            "La barre d’ancrage de Windows est activée et recouvre celle de ShojiScreens. Cliquez ici pour la désactiver : l’Explorateur redémarre un instant."
         }
         "Fix or delete this file, then open the settings again." => {
             "Corrigez ou supprimez ce fichier, puis rouvrez les paramètres."
@@ -75,7 +75,7 @@ mod tests {
             "Quit",
             "ShojiScreens (paused)",
             "Two snap bars",
-            "The Windows snap bar is on and appears next to the ShojiScreens bar. Click here to turn it off in Windows Settings.",
+            "The Windows snap bar is on and covers the ShojiScreens bar. Click here to turn it off: Explorer restarts for a moment.",
             "Fix or delete this file, then open the settings again.",
             "The settings window cannot open:",
             "New preset",
