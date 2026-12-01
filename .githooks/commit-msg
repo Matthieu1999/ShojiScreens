@@ -1,0 +1,6 @@
+#!/bin/sh
+# Commits belong to the repository owner alone: no co-author trailers or tool attribution lines.
+if grep -Eiq '^co-authored-by:|generated with' "$1"; then
+  echo "commit-msg: remove co-author trailers and 'generated with' lines" >&2
+  exit 1
+fi
