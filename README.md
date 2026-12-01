@@ -6,26 +6,54 @@ Windows 11 Snap layouts are fixed: halves, thirds, quarters. ShojiScreens lets y
 any monitor into the grid you want and place windows in it. It is a single small
 executable with no runtime to install.
 
-## Usage
+## Command line
 
 ```
-shojiscreens snap <grid> <zone>
+shojiscreens snap <layout> <zone> [--monitor <n>]
+shojiscreens list [--json]
 ```
 
-Moves the foreground window to a zone of its monitor's work area (the screen minus the taskbar).
+`snap` moves the foreground window to a zone of a layout, on the window's monitor or on
+monitor `<n>`. Zones fill the work area: the monitor minus the taskbar.
 
-- `<grid>`: column weights, optionally followed by `x` and row weights.
-  `1,2,1` is three columns with a center twice as wide; `1,1x1,1` is two by two.
-- `<zone>`: a cell number, counted left to right then top to bottom, or a span `A-B`
-  covering every cell between A and B.
+- `<layout>`: a layout id. `list` shows the monitors with their numbers and the layouts with their ids.
+- `<zone>`: a zone number, or a span `A-B` covering zones A to B. Zones are numbered part by part:
+  columns left to right, and inside a column, top to bottom. A 2 × 2 grid is 1 top left,
+  2 bottom left, 3 top right and 4 bottom right.
 
 | Command | Result |
 | --- | --- |
-| `shojiscreens snap 1,2,1 2` | wide center column |
-| `shojiscreens snap 1,1,1 3` | right third |
-| `shojiscreens snap 1,1x1,1 3` | bottom-left quarter |
-| `shojiscreens snap 1,1x1,1 2-4` | right half |
-| `shojiscreens snap 1,1,1,1 2-3` | center half |
+| `shojiscreens snap wide-center 2` | wide center column |
+| `shojiscreens snap columns-3 3` | right third |
+| `shojiscreens snap grid-2x2 2` | bottom-left quarter |
+| `shojiscreens snap grid-2x2 3-4` | right half |
+| `shojiscreens snap columns-4 2-3 --monitor 2` | center half of monitor 2 |
+
+ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:
+`shojiscreens list | Out-Host`.
+
+Custom layouts go in `%APPDATA%\ShojiScreens\settings.json`, until the settings window exists:
+
+```json
+{
+  "layouts": [
+    {
+      "id": "main-and-side",
+      "name": "Main and side",
+      "root": {
+        "dir": "columns",
+        "parts": [
+          { "size": 2 },
+          { "size": 1, "split": { "dir": "rows", "parts": [{ "size": 2 }, { "size": 1 }] } }
+        ]
+      }
+    }
+  ]
+}
+```
+
+A layout splits the monitor into `columns` or `rows`. Each part has a relative `size`, and is a zone
+unless it has its own `split`.
 
 ## Roadmap
 
