@@ -41,10 +41,6 @@ pub fn colors() -> Colors {
     }
 }
 
-pub fn taskbar_is_light() -> bool {
-    reg_dword(PERSONALIZE, w!("SystemUsesLightTheme")) == Some(1)
-}
-
 const ADVANCED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
 const SNAP_BAR: PCWSTR = w!("EnableSnapBar");
 

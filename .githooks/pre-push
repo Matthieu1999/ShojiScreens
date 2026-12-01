@@ -1,7 +1,45 @@
 #!/bin/sh
-# Run the CI checks locally: nothing leaves the machine if one fails.
+# The project's CI, run here: nothing leaves the machine if a step fails. GitHub does not run it
+# again on pull requests: the reference-transaction hook marks the tested commit as passed there.
 set -e
+
+# Git gives one line per pushed ref: local ref, local commit, remote ref, remote commit.
+refs="$(cat)"
+
+# The steps test the working tree, so it must be exactly what is pushed: the current commit,
+# with no changes on top.
+head="$(git rev-parse HEAD)"
+for commit in $(echo "$refs" | cut -d' ' -f2); do
+  case "$commit" in *[!0]*) [ "$commit" = "$head" ] || {
+    echo "pre-push: check out what you push, so the CI tests it" >&2
+    exit 1
+  } ;; esac
+done
+if [ -n "$(git status --porcelain)" ]; then
+  echo "pre-push: commit or stash your changes first, so the CI tests what is pushed" >&2
+  exit 1
+fi
+
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 gitleaks git --redact --no-banner
+cargo build --release --locked
+
+# The installer, as users get it. Inno Setup is per user or for all users.
+iscc=""
+for dir in "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/Programs" "/c/Program Files (x86)" "/c/Program Files"; do
+  if [ -f "$dir/Inno Setup 6/ISCC.exe" ]; then
+    iscc="$dir/Inno Setup 6/ISCC.exe"
+    break
+  fi
+done
+if [ -z "$iscc" ]; then
+  echo "pre-push: Inno Setup 6 is not installed, so the installer was not built" >&2
+  exit 1
+fi
+"$iscc" -Qp installer/shojiscreens.iss
+
+# Remember the tested commit for the reference-transaction hook.
+passed="$(git rev-parse --git-path ci-passed)"
+echo "$head" >> "$passed"

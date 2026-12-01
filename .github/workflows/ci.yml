@@ -1,9 +1,12 @@
 name: CI
 
+# Pull requests are checked on the developer's machine before they are pushed: the pre-push hook
+# (.githooks/pre-push) runs these same steps. This run, after a merge or on demand, double-checks
+# main and provides the installer as a build artifact.
 on:
-  pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
