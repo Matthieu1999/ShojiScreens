@@ -18,7 +18,7 @@ These words are used in the interface, the documentation and the code.
 | --- | --- |
 | Monitor | A physical screen. Recognised across reboots and reconnections. |
 | Layout | A division of a monitor into zones. Defined in proportions, so it fits any monitor. |
-| Zone | One area of a layout, numbered left to right, then top to bottom. |
+| Zone | One area of a layout. Zones are numbered part by part: columns left to right, and inside a column, top to bottom. |
 | Divider | A line between zones. Dragged in the layout editor. |
 | Favorite layouts | The layouts a monitor shows in its snap bar, in the user's order. |
 | Snap bar | The bar that appears at the top of a monitor while a window is dragged there. |
