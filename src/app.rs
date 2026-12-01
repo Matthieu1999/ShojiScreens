@@ -7,10 +7,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -21,16 +17,16 @@ use windows::Win32::UI::Shell::{
     NIN_BALLOONUSERCLICK, NOTIFY_ICON_MESSAGE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CURSORINFO, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MOVESIZEEND,
-    EVENT_SYSTEM_MOVESIZESTART, GUI_INMOVESIZE, GUITHREADINFO, GetCursorInfo, GetCursorPos,
-    GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId, HICON, ICONINFO, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, KillTimer, LoadCursorW, MF_CHECKED, MF_POPUP,
+    AppendMenuW, CURSORINFO, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART,
+    GUI_INMOVESIZE, GUITHREADINFO, GetCursorInfo, GetCursorPos, GetGUIThreadInfo, GetMessageW,
+    GetWindowThreadProcessId, HICON, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE,
+    IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_CHECKED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, SetTimer,
     TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -333,14 +329,6 @@ unsafe extern "system" fn app_proc(
                 }
                 _ => {}
             },
-            // The taskbar switched between light and dark: redraw the icon to match.
-            WM_SETTINGCHANGE if setting_name(lparam) == "ImmersiveColorSet" => {
-                with_app(|app| {
-                    let _ = DestroyIcon(app.icon);
-                    app.icon = tray_icon();
-                    app.notify(NIM_MODIFY, None);
-                });
-            }
             WM_DESTROY => {
                 with_app(|app| app.notify(NIM_DELETE, None));
                 PostQuitMessage(0);
@@ -412,13 +400,6 @@ fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
     }
 }
 
-fn setting_name(lparam: LPARAM) -> String {
-    if lparam.0 == 0 {
-        return String::new();
-    }
-    unsafe { PCWSTR(lparam.0 as *const u16).to_string() }.unwrap_or_default()
-}
-
 fn copy(dst: &mut [u16], s: &str) {
     let room = dst.len() - 1; // keep the final null
     for (d, c) in dst.iter_mut().zip(s.encode_utf16().take(room)) {
@@ -426,57 +407,32 @@ fn copy(dst: &mut [u16], s: &str) {
     }
 }
 
-/// A shoji panel: a frame, two posts and a rail, over translucent paper.
-/// Drawn at run time in the taskbar's color, so no image file ships with the app.
+/// The application icon embedded in the executable, the one the settings window and the
+/// Start menu show, at the small-icon size of the current display scale.
 fn tray_icon() -> HICON {
     unsafe {
         let size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()).max(16);
-        let color: u32 = if system::taskbar_is_light() {
-            0x1A1A1A
-        } else {
-            0xFFFFFF
-        };
-        let t = (size / 16).max(1);
-        let on = |v: i32, p: i32| p >= v - t / 2 && p < v - t / 2 + t;
-        let pixels: Vec<u32> = (0..size * size)
-            .map(|i| {
-                let (x, y) = (i % size, i / size);
-                let edge = x < t || y < t || x >= size - t || y >= size - t;
-                let line = on(size / 3, x) || on(2 * size / 3, x) || on(size / 2, y);
-                let alpha: u32 = if edge || line { 255 } else { 70 };
-                (alpha << 24) | color
-            })
-            .collect();
-
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: size,
-                biHeight: -size,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits = std::ptr::null_mut();
-        let Ok(color_bitmap) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)
-        else {
+        let Ok(instance) = GetModuleHandleW(None) else {
             return HICON::default();
         };
-        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast(), pixels.len());
-        let mask_bits = vec![0u8; ((size as usize).div_ceil(16) * 2) * size as usize];
-        let mask = CreateBitmap(size, size, 1, 1, Some(mask_bits.as_ptr().cast()));
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: true.into(),
-            hbmMask: mask,
-            hbmColor: color_bitmap,
-            ..Default::default()
-        })
-        .unwrap_or_default();
-        let _ = DeleteObject(color_bitmap.into());
-        let _ = DeleteObject(mask.into());
-        icon
+        // Resource id 1: the icon build.rs embeds.
+        LoadImageW(
+            Some(instance.into()),
+            PCWSTR(std::ptr::without_provenance(1)),
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+        .map(|h| HICON(h.0))
+        .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_tray_uses_the_embedded_application_icon() {
+        assert!(!super::tray_icon().is_invalid());
     }
 }
