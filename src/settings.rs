@@ -1,16 +1,42 @@
 //! The settings file, shared by the background app, the settings window and the command line.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::layout::{self, Layout};
 
+/// Favorite layouts of a monitor the user has not configured yet.
+const DEFAULT_FAVORITES: [&str; 4] = ["columns-2", "wide-center", "columns-4", "grid-2x2"];
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The user's own layouts. Built-in layouts are not stored.
     pub layouts: Vec<Layout>,
+    /// Per-monitor settings, by monitor id.
+    pub monitors: BTreeMap<String, MonitorSettings>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MonitorSettings {
+    /// Last known name, to recognise a disconnected monitor.
+    pub name: String,
+    /// Layout ids shown in the snap bar, in order. Unknown ids are skipped.
+    pub favorites: Vec<String>,
+    pub snap_bar: bool,
+}
+
+impl Default for MonitorSettings {
+    fn default() -> Self {
+        MonitorSettings {
+            name: String::new(),
+            favorites: DEFAULT_FAVORITES.map(String::from).to_vec(),
+            snap_bar: true,
+        }
+    }
 }
 
 /// `%APPDATA%\ShojiScreens\settings.json`.
@@ -67,6 +93,20 @@ impl Settings {
     pub fn layout(&self, id: &str) -> Option<Layout> {
         self.all_layouts().into_iter().find(|l| l.id == id)
     }
+
+    pub fn monitor(&self, id: &str) -> MonitorSettings {
+        self.monitors.get(id).cloned().unwrap_or_default()
+    }
+
+    /// The favorite layouts of a monitor that still exist, in order.
+    pub fn favorites(&self, monitor_id: &str) -> Vec<Layout> {
+        let all = self.all_layouts();
+        self.monitor(monitor_id)
+            .favorites
+            .iter()
+            .filter_map(|id| all.iter().find(|l| &l.id == id).cloned())
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -87,7 +127,24 @@ mod tests {
                 id: id.into(),
                 ..layout::builtins()[0].clone()
             }],
+            ..Default::default()
         }
+    }
+
+    #[test]
+    fn favorites_default_and_skip_unknown_layouts() {
+        let mut s = with_custom("mine");
+        assert_eq!(s.favorites("new-monitor").len(), DEFAULT_FAVORITES.len());
+        assert!(s.monitor("new-monitor").snap_bar);
+        s.monitors.insert(
+            "m".into(),
+            MonitorSettings {
+                favorites: vec!["mine".into(), "deleted".into(), "rows-2".into()],
+                ..Default::default()
+            },
+        );
+        let ids: Vec<_> = s.favorites("m").into_iter().map(|l| l.id).collect();
+        assert_eq!(ids, ["mine", "rows-2"]);
     }
 
     #[test]

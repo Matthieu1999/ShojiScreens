@@ -6,6 +6,20 @@ Windows 11 Snap layouts are fixed: halves, thirds, quarters. ShojiScreens lets y
 any monitor into the grid you want and place windows in it. It is a single small
 executable with no runtime to install.
 
+## Snap bar
+
+Run `shojiscreens` without arguments. It stays in the notification area and uses almost no memory.
+
+1. Drag a window by its title bar to the top of a monitor. The snap bar shows that monitor's favorite layouts.
+2. Hover a zone. It lights up, and a preview shows where the window will go.
+3. Release the mouse to place the window there. Move away from the bar, or press Escape, to cancel.
+
+The tray icon menu pauses ShojiScreens or quits it. Launching `shojiscreens` again while it runs does nothing.
+
+Windows has its own snap bar at the same place. ShojiScreens notifies you when it is on.
+Turn it off in Settings > System > Multitasking > Snap windows:
+"Show snap layouts when I drag a window to the top of my screen".
+
 ## Command line
 
 ```
@@ -54,6 +68,17 @@ Custom layouts go in `%APPDATA%\ShojiScreens\settings.json`, until the settings 
 
 A layout splits the monitor into `columns` or `rows`. Each part has a relative `size`, and is a zone
 unless it has its own `split`.
+
+Each monitor's snap bar is set in the same file, by monitor id (from `shojiscreens list --json`).
+A monitor without settings shows `columns-2`, `wide-center`, `columns-4` and `grid-2x2`.
+
+```json
+{
+  "monitors": {
+    "<monitor id>": { "favorites": ["wide-center", "main-and-side", "grid-3x2"], "snap_bar": true }
+  }
+}
+```
 
 ## Roadmap
 

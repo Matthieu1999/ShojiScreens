@@ -1,11 +1,14 @@
 // A GUI program, so that launching it from a shortcut or a Stream Deck never flashes a console.
 #![windows_subsystem = "windows"]
 
+mod app;
 mod cli;
 mod layout;
 mod monitors;
 mod place;
 mod settings;
+mod snapbar;
+mod system;
 
 use std::process::ExitCode;
 
@@ -22,5 +25,9 @@ fn main() -> ExitCode {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    cli::run(&args)
+    if args.is_empty() {
+        app::run()
+    } else {
+        cli::run(&args)
+    }
 }
