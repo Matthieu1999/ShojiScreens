@@ -16,8 +16,17 @@ artifact of a [CI run](https://github.com/Matthieu1999/ShojiScreens/actions). Th
 - adds it to the Start menu, so Windows search finds it;
 - offers to start it with Windows (ticked by default), then starts it.
 
-Installing a newer version closes the running one first. To uninstall, open Settings > Apps.
-Your settings file stays, in case you install it again.
+When ShojiScreens is already installed, the installer's first page says so and which version it
+updates. It also warns before going back to an older version. Installing closes the running
+ShojiScreens first. To uninstall, open Settings > Apps. Your settings file stays, in case you
+install it again.
+
+### Updates
+
+Click **Check for updates** in the General tab. ShojiScreens never checks on its own.
+- **Check:** it compares its version with the latest release on GitHub.
+- **Install:** if a newer one exists, **Download and install** fetches its installer. ShojiScreens
+  checks the installer against the SHA-256 digest GitHub publishes, then starts it with its usual steps.
 
 ## Snap bar
 
@@ -173,6 +182,11 @@ CI builds both for every pull request.
   - The French strings of the settings window are in `translations\fr\LC_MESSAGES\shojiscreens.po`.
   - The tray menu's strings are in `src\i18n.rs`.
   - `SHOJISCREENS_LANGUAGE=fr` or `en` overrides the Windows display language.
+- **Updates:**
+  - `SHOJISCREENS_UPDATE_URL` replaces the GitHub releases address, to test updates against
+    a local server. It then also allows `http` addresses.
+  - Releases must attach `ShojiScreens-Setup-<version>.exe`, which is the file the update looks for.
+- **Version:** set it only in `Cargo.toml`. The executable and the installer take it from there.
 
 Enable the git hooks once per clone:
 

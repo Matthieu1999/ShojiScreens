@@ -221,3 +221,42 @@ msgstr "Bon à savoir"
 
 msgid "Windows draws its own snap bar at the same place: turn it off in General. Windows of apps running as administrator cannot be moved. Your settings are stored in %APPDATA%\\ShojiScreens\\settings.json."
 msgstr "Windows affiche sa propre barre d’ancrage au même endroit : désactivez-la dans Général. Les fenêtres des applications lancées en administrateur ne peuvent pas être déplacées. Vos paramètres sont enregistrés dans %APPDATA%\\ShojiScreens\\settings.json."
+
+msgid "Updates"
+msgstr "Mises à jour"
+
+msgid "Checking for updates…"
+msgstr "Recherche de mises à jour…"
+
+msgid "ShojiScreens is up to date."
+msgstr "ShojiScreens est à jour."
+
+msgid "No version has been published yet."
+msgstr "Aucune version n’a encore été publiée."
+
+msgid "Version {} is available."
+msgstr "La version {} est disponible."
+
+msgid "Downloading version {}…"
+msgstr "Téléchargement de la version {}…"
+
+msgid "The installer has started. Follow its steps: it closes ShojiScreens before updating it."
+msgstr "L’installeur a démarré. Suivez ses étapes : il ferme ShojiScreens avant de le mettre à jour."
+
+msgid "The update failed: {}"
+msgstr "La mise à jour a échoué : {}"
+
+msgid "Version {} is available, but its release has no installer. Open its page to download it."
+msgstr "La version {} est disponible, mais sa publication n’a pas d’installeur. Ouvrez sa page pour la télécharger."
+
+msgid "ShojiScreens looks for a newer version on GitHub only when you ask."
+msgstr "ShojiScreens ne cherche une version plus récente sur GitHub que lorsque vous le demandez."
+
+msgid "Check for updates"
+msgstr "Rechercher des mises à jour"
+
+msgid "Download and install version {}"
+msgstr "Télécharger et installer la version {}"
+
+msgid "What's new"
+msgstr "Nouveautés"

@@ -151,6 +151,14 @@ export component SettingsWindow inherits Window {
     callback set-start-with-windows(bool);
     callback set-windows-bar(bool);
     callback restart-explorer();
+    // 0 not checked, 1 checking, 2 up to date, 3 nothing published yet, 4 available,
+    // 5 downloading, 6 installer started, 7 error, 8 available without an installer.
+    in property <int> update-state;
+    in property <string> update-version;
+    in property <string> update-error;
+    callback check-updates();
+    callback install-update();
+    callback open-release-page();
 
     // Presets
     in property <[string]> presets;
@@ -714,6 +722,47 @@ export component SettingsWindow inherits Window {
                                         primary: true;
                                         clicked => { root.restart-explorer(); }
                                     }
+                                }
+                            }
+                        }
+                    }
+                    GroupBox {
+                        title: @tr("Updates");
+                        VerticalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Text {
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                    text: root.update-state == 1 ? @tr("Checking for updates…")
+                                        : root.update-state == 2 ? @tr("ShojiScreens is up to date.")
+                                        : root.update-state == 3 ? @tr("No version has been published yet.")
+                                        : root.update-state == 4 ? @tr("Version {} is available.", root.update-version)
+                                        : root.update-state == 5 ? @tr("Downloading version {}…", root.update-version)
+                                        : root.update-state == 6 ? @tr("The installer has started. Follow its steps: it closes ShojiScreens before updating it.")
+                                        : root.update-state == 7 ? @tr("The update failed: {}", root.update-error)
+                                        : root.update-state == 8 ? @tr("Version {} is available, but its release has no installer. Open its page to download it.", root.update-version)
+                                        : @tr("ShojiScreens looks for a newer version on GitHub only when you ask.");
+                                }
+                                Button {
+                                    text: @tr("Check for updates");
+                                    enabled: root.update-state != 1 && root.update-state != 5;
+                                    clicked => { root.check-updates(); }
+                                }
+                            }
+                            if root.update-state == 4 || root.update-state == 8: HorizontalLayout {
+                                alignment: start;
+                                spacing: 8px;
+                                if root.update-state == 4: Button {
+                                    text: @tr("Download and install version {}", root.update-version);
+                                    primary: true;
+                                    clicked => { root.install-update(); }
+                                }
+                                Button {
+                                    text: @tr("What's new");
+                                    clicked => { root.open-release-page(); }
                                 }
                             }
                         }

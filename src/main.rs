@@ -13,6 +13,7 @@ mod settings;
 mod snapbar;
 mod system;
 mod ui;
+mod update;
 
 use std::process::ExitCode;
 
