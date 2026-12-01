@@ -39,6 +39,8 @@ These words are used in the interface, the documentation and the code.
 | Settings in `%APPDATA%\ShojiScreens\settings.json` | Shared by the background app, the settings window and the command line. Easy to back up. |
 | A per-user installer built with [Inno Setup](https://jrsoftware.org/isinfo.php) | No administrator rights needed. It gives a Start menu entry, which is how Windows search finds apps, and an uninstaller in Settings > Apps. |
 | Publishing a release is its own milestone | The owner decides when a version goes public, and it can be done by hand. |
+| Updates are checked only on request | "Check for updates" asks GitHub's public releases, and the user chooses to install. Nothing contacts the network on its own. The installer is checked against GitHub's SHA-256 digest before it runs. |
+| Every testable delivery raises the version | The owner can tell which build is installed. 1.0.0 is kept for the first release. |
 | Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
 
 ## Built-in layouts
@@ -124,6 +126,8 @@ Each milestone ends with something usable, and each item is one pull request or 
 - Decide on code signing. Unsigned installers trigger a SmartScreen warning, and signing has a yearly cost.
 - Set the version to 1.0.0, tag it, and publish a GitHub Release with the installer and release notes.
   The owner does this by hand or with a workflow started from a tag.
+- The release attaches the installer as `ShojiScreens-Setup-<version>.exe`, with a tag `v<version>`:
+  "Check for updates" looks for exactly that, and checks the file against GitHub's digest.
 
 ### M7: Stream Deck (version 2)
 

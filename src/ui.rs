@@ -26,6 +26,10 @@ use crate::layout::{self, Dir, Divider, Layout};
 use crate::monitors::{self, Monitor};
 use crate::settings::{Entry, MonitorSettings, Preset, Settings};
 use crate::system;
+use crate::update;
+
+/// The release the last check found, for the install and "What's new" buttons.
+static AVAILABLE: std::sync::Mutex<Option<update::Release>> = std::sync::Mutex::new(None);
 
 struct State {
     settings: Settings,
@@ -302,6 +306,69 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
         show_general(ui);
     });
+    // Network calls run off the UI thread; the release found is kept for the install button.
+    {
+        let weak = ui.as_weak();
+        ui.on_check_updates(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_update_state(1);
+            }
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = update::check();
+                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                    Ok(update::Check::UpToDate) => ui.set_update_state(2),
+                    Ok(update::Check::NoRelease) => ui.set_update_state(3),
+                    Ok(update::Check::Available(release)) => {
+                        ui.set_update_version(release.version.clone().into());
+                        ui.set_update_state(if release.installer.is_some() { 4 } else { 8 });
+                        if let Ok(mut available) = AVAILABLE.lock() {
+                            *available = Some(release);
+                        }
+                    }
+                    Err(e) => {
+                        ui.set_update_error(e.into());
+                        ui.set_update_state(7);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_install_update(move || {
+            let installer = AVAILABLE
+                .lock()
+                .ok()
+                .and_then(|r| r.as_ref()?.installer.clone());
+            let Some(installer) = installer else { return };
+            if let Some(ui) = weak.upgrade() {
+                ui.set_update_state(5);
+            }
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = update::download(&installer).and_then(|path| update::run(&path));
+                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                    Ok(()) => ui.set_update_state(6),
+                    Err(e) => {
+                        ui.set_update_error(e.into());
+                        ui.set_update_state(7);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_release_page(move || {
+            let release = AVAILABLE.lock().ok().and_then(|r| r.clone());
+            if let (Some(Err(e)), Some(ui)) =
+                (release.map(|r| update::open_page(&r)), weak.upgrade())
+            {
+                ui.set_error(e.into());
+            }
+        });
+    }
     on!(on_set_windows_bar, |ui, _s, on| {
         match system::set_windows_snap_bar(on) {
             Ok(()) => ui.set_explorer_restart_needed(true),
