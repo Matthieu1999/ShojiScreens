@@ -13,10 +13,12 @@ pub const USAGE: &str = "\
 Usage:
   shojiscreens snap <layout> <zone> [--monitor <n>]
   shojiscreens list [--json]
+  shojiscreens settings
 
-snap   Moves the foreground window to a zone of a layout, on its own monitor or on monitor <n>.
-       <zone> is a zone number, or a span A-B covering zones A to B.
-list   Lists the monitors with their numbers, and the layouts with their ids.
+snap       Moves the foreground window to a zone of a layout, on its own monitor or on monitor <n>.
+           <zone> is a zone number, or a span A-B covering zones A to B.
+list       Lists the monitors with their numbers, and the layouts with their ids.
+settings   Opens the settings window.
 
 Examples:
   shojiscreens snap wide-center 2
@@ -29,6 +31,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["snap", layout, zone, "--monitor", n] => snap(layout, zone, Some(n)),
         ["list"] => list(false),
         ["list", "--json"] => list(true),
+        ["settings"] => return crate::ui::run(),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

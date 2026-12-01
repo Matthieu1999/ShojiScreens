@@ -68,6 +68,82 @@ impl Settings {
         Ok(settings)
     }
 
+    pub fn save(&self) -> Result<(), String> {
+        self.save_to(&path())
+    }
+
+    /// Writes a temporary file then renames it, so a crash never leaves a half-written file.
+    pub fn save_to(&self, path: &Path) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("cannot save {}: {e}", path.display());
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(fail)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, json).map_err(fail)?;
+        std::fs::rename(&tmp, path).map_err(fail)
+    }
+
+    /// Adds a custom layout under an id made from its name, and returns that id.
+    pub fn add_layout(&mut self, mut layout: Layout) -> String {
+        layout.id = self.free_id(&layout.name);
+        let id = layout.id.clone();
+        self.layouts.push(layout);
+        id
+    }
+
+    /// Renames a custom layout. Its id follows the name, and the favorites that use it follow
+    /// the id. Returns the new id.
+    pub fn rename_layout(&mut self, id: &str, name: &str) -> Option<String> {
+        let i = self.layouts.iter().position(|l| l.id == id)?;
+        let new_id = self.free_id_except(name, id);
+        let layout = &mut self.layouts[i];
+        layout.name = name.into();
+        layout.id = new_id.clone();
+        for m in self.monitors.values_mut() {
+            for f in m.favorites.iter_mut().filter(|f| *f == id) {
+                *f = new_id.clone();
+            }
+        }
+        Some(new_id)
+    }
+
+    /// Deletes a custom layout and removes it from the favorites.
+    pub fn delete_layout(&mut self, id: &str) {
+        self.layouts.retain(|l| l.id != id);
+        for m in self.monitors.values_mut() {
+            m.favorites.retain(|f| f != id);
+        }
+    }
+
+    fn free_id(&self, name: &str) -> String {
+        self.free_id_except(name, "")
+    }
+
+    /// A lowercase, dash-separated id made from `name`, unused by any layout but `except`.
+    fn free_id_except(&self, name: &str, except: &str) -> String {
+        let mut base = String::new();
+        for c in name.trim().to_lowercase().chars() {
+            if c.is_alphanumeric() {
+                base.push(c);
+            } else if !base.ends_with('-') && !base.is_empty() {
+                base.push('-');
+            }
+        }
+        let base = match base.trim_end_matches('-') {
+            "" => "layout".to_string(),
+            b => b.to_string(),
+        };
+        let taken = |id: &str| id != except && self.all_layouts().iter().any(|l| l.id == id);
+        let mut id = base.clone();
+        let mut n = 2;
+        while taken(&id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        id
+    }
+
     fn validate(&self) -> Result<(), String> {
         let builtins = layout::builtins();
         for (i, l) in self.layouts.iter().enumerate() {
@@ -129,6 +205,56 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn save_then_load_round_trip() {
+        let path = temp_file("round-trip.json", "");
+        let mut s = with_custom("mine");
+        s.monitors.insert("m".into(), MonitorSettings::default());
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path), Ok(s));
+    }
+
+    #[test]
+    fn ids_follow_names_and_stay_unique() {
+        let mut s = Settings::default();
+        let a = s.add_layout(layout::builtins()[0].clone()); // named "2 columns"
+        assert_eq!(a, "2-columns");
+        let mut grid = layout::Layout::grid("", "2 × 2 grid", 2, 2);
+        assert_eq!(s.add_layout(grid.clone()), "2-2-grid");
+        grid.name = "grid 2x2".into(); // slug "grid-2x2" is a built-in id
+        assert_eq!(s.add_layout(grid), "grid-2x2-2");
+        assert_eq!(s.free_id("  ***  "), "layout");
+    }
+
+    #[test]
+    fn renaming_and_deleting_update_the_favorites() {
+        let mut s = with_custom("mine");
+        s.monitors.insert(
+            "m".into(),
+            MonitorSettings {
+                favorites: vec!["mine".into(), "rows-2".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            s.rename_layout("mine", "Main and side"),
+            Some("main-and-side".into())
+        );
+        assert_eq!(s.monitor("m").favorites, ["main-and-side", "rows-2"]);
+        assert_eq!(
+            s.rename_layout("main-and-side", "Main and side"),
+            Some("main-and-side".into())
+        );
+        assert_eq!(
+            s.rename_layout("rows-2", "Nope"),
+            None,
+            "built-ins cannot be renamed"
+        );
+        s.delete_layout("main-and-side");
+        assert!(s.layouts.is_empty());
+        assert_eq!(s.monitor("m").favorites, ["rows-2"]);
     }
 
     #[test]

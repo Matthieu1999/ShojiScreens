@@ -27,10 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId, HICON, ICONINFO, IDC_SIZENESW,
     IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, KillTimer, LoadCursorW, MF_CHECKED, MF_SEPARATOR,
     MF_STRING, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_RIGHTBUTTON,
-    TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
-    WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, SetTimer,
+    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, w};
 
@@ -43,6 +43,7 @@ use crate::system;
 const WM_TRAY: u32 = WM_APP + 1;
 const ID_PAUSE: usize = 1;
 const ID_QUIT: usize = 2;
+const ID_SETTINGS: usize = 3;
 const DRAG_TIMER: usize = 1;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -73,8 +74,9 @@ fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
 pub fn run() -> ExitCode {
     unsafe {
         let _mutex = CreateMutexW(None, false, w!(r"Local\ShojiScreens.Background"));
+        // Already running: launching it again opens the settings.
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            return ExitCode::SUCCESS;
+            return crate::ui::run();
         }
         match start() {
             Ok(hook) => {
@@ -293,7 +295,8 @@ unsafe extern "system" fn app_proc(
         match msg {
             WM_TIMER if wparam.0 == DRAG_TIMER => place_if(with_app(App::tick)),
             WM_TRAY => match (lparam.0 & 0xFFFF) as u32 {
-                WM_LBUTTONUP | WM_RBUTTONUP => {
+                WM_LBUTTONUP => open_settings(),
+                WM_RBUTTONUP => {
                     if let Some(paused) = with_app(|app| app.paused) {
                         show_menu(hwnd, paused);
                     }
@@ -302,6 +305,7 @@ unsafe extern "system" fn app_proc(
                 _ => {}
             },
             WM_COMMAND => match wparam.0 & 0xFFFF {
+                ID_SETTINGS => open_settings(),
                 ID_PAUSE => {
                     with_app(|app| {
                         app.paused = !app.paused;
@@ -335,6 +339,13 @@ unsafe extern "system" fn app_proc(
     }
 }
 
+/// In its own process, so the settings window costs nothing once closed.
+fn open_settings() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("settings").spawn();
+    }
+}
+
 fn show_menu(hwnd: HWND, paused: bool) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
@@ -343,6 +354,8 @@ fn show_menu(hwnd: HWND, paused: bool) {
         } else {
             MF_STRING
         };
+        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, w!("Settings"));
+        let _ = SetMenuDefaultItem(menu, ID_SETTINGS as u32, 0);
         let _ = AppendMenuW(menu, pause, ID_PAUSE, w!("Pause"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));

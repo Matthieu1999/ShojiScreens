@@ -14,17 +14,35 @@ Run `shojiscreens` without arguments. It stays in the notification area and uses
 2. Hover a zone. It lights up, and a preview shows where the window will go.
 3. Release the mouse to place the window there. Move away from the bar, or press Escape, to cancel.
 
-The tray icon menu pauses ShojiScreens or quits it. Launching `shojiscreens` again while it runs does nothing.
+Right-click the tray icon to pause ShojiScreens or quit it.
 
 Windows has its own snap bar at the same place. ShojiScreens notifies you when it is on.
 Turn it off in Settings > System > Multitasking > Snap windows:
 "Show snap layouts when I drag a window to the top of my screen".
+
+## Settings
+
+There are three ways to open the settings: click the tray icon, run `shojiscreens settings`,
+or launch `shojiscreens` again while it runs.
+
+- **Monitors**: your monitors as Windows arranges them. For each one, turn its snap bar on or off,
+  and choose its favorite layouts and their order.
+- **Layouts**: the built-in layouts and your own.
+  - Create a grid of up to 8 × 8, or duplicate any layout.
+  - In the editor, drag a line to resize the zones next to it. Each column's rows move on their own.
+  - Lines stick to halves, thirds and quarters. Hold Alt while grabbing a line to place it freely.
+  - Select a zone to split it into columns or rows, or to remove it.
+  - Changes are saved as you make them.
+- **General**: start with Windows, the Windows snap bar status, and About.
+
+The settings window runs in its own process and uses no memory once closed.
 
 ## Command line
 
 ```
 shojiscreens snap <layout> <zone> [--monitor <n>]
 shojiscreens list [--json]
+shojiscreens settings
 ```
 
 `snap` moves the foreground window to a zone of a layout, on the window's monitor or on
@@ -46,7 +64,7 @@ monitor `<n>`. Zones fill the work area: the monitor minus the taskbar.
 ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:
 `shojiscreens list | Out-Host`.
 
-Custom layouts go in `%APPDATA%\ShojiScreens\settings.json`, until the settings window exists:
+The settings window writes `%APPDATA%\ShojiScreens\settings.json`, which can also be edited by hand:
 
 ```json
 {

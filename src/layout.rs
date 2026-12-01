@@ -154,6 +154,231 @@ fn edges(sizes: impl Iterator<Item = f64> + Clone, start: i32, end: i32) -> Vec<
     out
 }
 
+/// A rectangle in fractions of the layout area, for the settings window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frac {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// A line between two neighbouring parts of a split, for the layout editor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Divider {
+    /// Part indices from the root to the split.
+    pub path: Vec<usize>,
+    /// The line is between parts `index` and `index + 1`.
+    pub index: usize,
+    /// `Columns`: a vertical line that moves along x. `Rows`: a horizontal line.
+    pub dir: Dir,
+    /// Position along `dir`, as a fraction of the layout.
+    pub at: f64,
+    /// Start and end across `dir`, as fractions of the layout.
+    pub span: (f64, f64),
+    /// Start and end of the split along `dir`.
+    range: (f64, f64),
+}
+
+/// The smallest part a divider can leave, as a fraction of its split.
+const MIN_PART: f64 = 0.04;
+
+impl Layout {
+    /// `ncols` columns of `nrows` rows each: every column's rows can then move on their own.
+    pub fn grid(id: &str, name: &str, ncols: usize, nrows: usize) -> Layout {
+        let column = if nrows > 1 {
+            Part::split(1.0, Dir::Rows, &vec![1.0; nrows])
+        } else {
+            Part::zone(1.0)
+        };
+        Layout {
+            id: id.into(),
+            name: name.into(),
+            root: Split {
+                dir: Dir::Columns,
+                parts: vec![column; ncols.max(1)],
+            },
+        }
+    }
+
+    /// Zones in tree order and every divider, in fractions of the layout area.
+    pub fn fractions(&self) -> (Vec<Frac>, Vec<Divider>) {
+        let (mut zones, mut dividers) = (Vec::new(), Vec::new());
+        let all = Frac {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+        };
+        walk(&self.root, all, &mut Vec::new(), &mut zones, &mut dividers);
+        (zones, dividers)
+    }
+
+    /// Moves a divider to `at` (a fraction of the layout), within its split, and never
+    /// closer than `MIN_PART` to the next divider. A divider from an older tree is ignored.
+    pub fn set_divider(&mut self, d: &Divider, at: f64) {
+        let Some(split) = self.split_mut(&d.path) else {
+            return;
+        };
+        if d.index + 1 >= split.parts.len() || d.range.1 <= d.range.0 {
+            return;
+        }
+        let total: f64 = split.parts.iter().map(|p| p.size).sum();
+        let before: f64 = split.parts[..d.index].iter().map(|p| p.size).sum();
+        let pair = split.parts[d.index].size + split.parts[d.index + 1].size;
+        let (lo, hi) = (
+            before / total + MIN_PART,
+            (before + pair) / total - MIN_PART,
+        );
+        let u = (at - d.range.0) / (d.range.1 - d.range.0);
+        if lo > hi || !u.is_finite() {
+            return;
+        }
+        let first = u.clamp(lo, hi) * total - before;
+        split.parts[d.index].size = first;
+        split.parts[d.index + 1].size = pair - first;
+    }
+
+    /// Splits a zone in two. Along its own split's direction, the zone gives half of its
+    /// size to a new neighbour; across it, the zone becomes a split of two.
+    pub fn split_zone(&mut self, zone: usize, dir: Dir) {
+        let Some((parent, i)) = self.leaf(zone) else {
+            return;
+        };
+        let Some(split) = self.split_mut(&parent) else {
+            return;
+        };
+        if split.dir == dir {
+            let half = split.parts[i].size / 2.0;
+            split.parts[i].size = half;
+            split.parts.insert(i + 1, Part::zone(half));
+        } else {
+            split.parts[i].split = Some(Split::even(dir, &[1.0, 1.0]));
+        }
+    }
+
+    /// Removes a zone; its neighbours share the space. A split left with one part merges
+    /// into its parent. The last zone of a layout cannot be removed.
+    pub fn remove_zone(&mut self, zone: usize) -> bool {
+        if self.zone_count() <= 1 {
+            return false;
+        }
+        let Some((parent, i)) = self.leaf(zone) else {
+            return false;
+        };
+        let Some(split) = self.split_mut(&parent) else {
+            return false;
+        };
+        split.parts.remove(i);
+        if split.parts.len() == 1 {
+            let only = split.parts.remove(0);
+            match parent.split_last() {
+                None => {
+                    self.root = only.split.unwrap_or(Split {
+                        dir: self.root.dir,
+                        parts: vec![Part::zone(1.0)],
+                    });
+                }
+                Some((&j, grandparent)) => {
+                    if let Some(g) = self.split_mut(grandparent) {
+                        g.parts[j].split = only.split;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// The parent split path and index of a zone, in tree order.
+    fn leaf(&self, zone: usize) -> Option<(Vec<usize>, usize)> {
+        fn visit(split: &Split, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, usize)>) {
+            for (i, part) in split.parts.iter().enumerate() {
+                match &part.split {
+                    Some(s) => {
+                        path.push(i);
+                        visit(s, path, out);
+                        path.pop();
+                    }
+                    None => out.push((path.clone(), i)),
+                }
+            }
+        }
+        let mut leaves = Vec::new();
+        visit(&self.root, &mut Vec::new(), &mut leaves);
+        leaves.into_iter().nth(zone)
+    }
+
+    fn split_mut(&mut self, path: &[usize]) -> Option<&mut Split> {
+        let mut split = &mut self.root;
+        for &i in path {
+            split = split.parts.get_mut(i)?.split.as_mut()?;
+        }
+        Some(split)
+    }
+}
+
+fn walk(
+    split: &Split,
+    area: Frac,
+    path: &mut Vec<usize>,
+    zones: &mut Vec<Frac>,
+    dividers: &mut Vec<Divider>,
+) {
+    let total: f64 = split.parts.iter().map(|p| p.size).sum();
+    let (start, len, span) = match split.dir {
+        Dir::Columns => (area.x, area.w, (area.y, area.y + area.h)),
+        Dir::Rows => (area.y, area.h, (area.x, area.x + area.w)),
+    };
+    let mut acc = 0.0;
+    for (i, part) in split.parts.iter().enumerate() {
+        let a = start + len * acc / total;
+        acc += part.size;
+        let b = start + len * acc / total;
+        let rect = match split.dir {
+            Dir::Columns => Frac {
+                x: a,
+                w: b - a,
+                ..area
+            },
+            Dir::Rows => Frac {
+                y: a,
+                h: b - a,
+                ..area
+            },
+        };
+        if i + 1 < split.parts.len() {
+            dividers.push(Divider {
+                path: path.clone(),
+                index: i,
+                dir: split.dir,
+                at: b,
+                span,
+                range: (start, start + len),
+            });
+        }
+        match &part.split {
+            Some(s) => {
+                path.push(i);
+                walk(s, rect, path, zones, dividers);
+                path.pop();
+            }
+            None => zones.push(rect),
+        }
+    }
+}
+
+/// Sticks a divider position to the nearest half, third, quarter or sixth of the layout
+/// when it is within 1.2 % of it.
+pub fn snap(at: f64) -> f64 {
+    for n in [2.0, 3.0, 4.0, 6.0] {
+        let c = (at * n).round() / n;
+        if c > 0.0 && c < 1.0 && (at - c).abs() < 0.012 {
+            return c;
+        }
+    }
+    at
+}
+
 /// The layouts every user has. They are read-only; a copy can be edited.
 pub fn builtins() -> Vec<Layout> {
     use Dir::*;
@@ -162,14 +387,7 @@ pub fn builtins() -> Vec<Layout> {
         name: name.into(),
         root: Split::even(Columns, sizes),
     };
-    let grid = |id: &str, name: &str, ncols: usize, nrows: usize| Layout {
-        id: id.into(),
-        name: name.into(),
-        root: Split {
-            dir: Columns,
-            parts: vec![Part::split(1.0, Rows, &vec![1.0; nrows]); ncols],
-        },
-    };
+    let grid = Layout::grid;
     let rows = |id: &str, name: &str, n: usize| Layout {
         id: id.into(),
         name: name.into(),
@@ -219,6 +437,16 @@ mod tests {
 
     fn builtin(id: &str) -> Layout {
         builtins().into_iter().find(|l| l.id == id).unwrap()
+    }
+
+    impl Layout {
+        fn with_id(self, id: &str, name: &str) -> Layout {
+            Layout {
+                id: id.into(),
+                name: name.into(),
+                ..self
+            }
+        }
     }
 
     #[test]
@@ -309,6 +537,74 @@ mod tests {
         let mut nested = builtin("grid-2x2");
         nested.root.parts[0].split.as_mut().unwrap().parts.clear();
         assert!(nested.validate().is_err());
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn fractions_list_zones_and_dividers() {
+        let (zones, dividers) = builtin("grid-3x2").fractions();
+        assert_eq!(zones.len(), 6);
+        assert_eq!(dividers.len(), 5, "2 between columns, 1 inside each column");
+        assert!(close(zones[2].x, 1.0 / 3.0) && close(zones[2].w, 1.0 / 3.0));
+    }
+
+    #[test]
+    fn moving_a_divider_inside_a_column_leaves_the_others() {
+        let mut l = builtin("grid-3x2");
+        let (_, dividers) = l.fractions();
+        let left_rows = dividers.iter().find(|d| d.path == [0]).unwrap().clone();
+        l.set_divider(&left_rows, 0.7);
+        let (zones, _) = l.fractions();
+        assert!(close(zones[0].h, 0.7));
+        assert!(close(zones[2].h, 0.5), "middle column unchanged");
+    }
+
+    #[test]
+    fn dividers_stay_inside_their_split() {
+        let mut l = builtin("columns-3");
+        let d = l.fractions().1[0].clone();
+        l.set_divider(&d, 0.9); // past the second divider at 2/3
+        let (zones, _) = l.fractions();
+        assert!(close(zones[0].w + zones[1].w, 2.0 / 3.0));
+        assert!(zones[1].w >= MIN_PART * 0.99);
+        let stale = Divider { path: vec![7], ..d };
+        l.set_divider(&stale, 0.5); // ignored, no panic
+    }
+
+    #[test]
+    fn splitting_along_or_across() {
+        let mut l = builtin("columns-2");
+        l.split_zone(1, Dir::Columns); // along: a new column
+        assert_eq!(l.root.parts.len(), 3);
+        assert!(close(l.fractions().0[2].w, 0.25));
+        l.split_zone(0, Dir::Rows); // across: the left column gets rows
+        assert_eq!(l.zone_count(), 4);
+        assert!(close(l.fractions().0[1].y, 0.5));
+    }
+
+    #[test]
+    fn removing_zones_merges_single_parts() {
+        let mut l = builtin("half-and-quarters");
+        assert!(l.remove_zone(2)); // bottom-right: the right column is a single zone again
+        assert_eq!(
+            l,
+            builtin("columns-2").with_id("half-and-quarters", "Half and two quarters")
+        );
+        assert!(l.remove_zone(0));
+        assert_eq!(l.zone_count(), 1);
+        assert!(!l.remove_zone(0), "the last zone stays");
+        assert!(!l.remove_zone(5));
+    }
+
+    #[test]
+    fn snapping_to_common_fractions() {
+        assert!(close(snap(0.505), 0.5));
+        assert!(close(snap(0.330), 1.0 / 3.0));
+        assert!(close(snap(0.745), 0.75));
+        assert!(close(snap(0.42), 0.42), "nothing near");
     }
 
     #[test]

@@ -2,11 +2,12 @@
 
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-use windows::core::{PCWSTR, w};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const PERSONALIZE: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
 
@@ -61,6 +62,62 @@ pub fn open_multitasking_settings() {
             None,
             None,
             SW_SHOWNORMAL,
+        );
+    }
+}
+
+const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const RUN_VALUE: PCWSTR = w!("ShojiScreens");
+
+/// ShojiScreens starts with Windows when its own value is in the user's Run key.
+pub fn starts_with_windows() -> bool {
+    let mut size = 0u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN,
+            RUN_VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut size),
+        )
+    };
+    status.is_ok()
+}
+
+pub fn set_start_with_windows(on: bool) -> Result<(), String> {
+    let status = unsafe {
+        if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let command: Vec<u16> = format!("\"{}\"", exe.display())
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                RUN,
+                RUN_VALUE,
+                REG_SZ.0,
+                Some(command.as_ptr().cast()),
+                (command.len() * 2) as u32,
+            )
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, RUN_VALUE)
+        }
+    };
+    status
+        .ok()
+        .map_err(|e| format!("cannot change the startup setting: {e}"))
+}
+
+pub fn error_box(text: &str) {
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("ShojiScreens"),
+            MB_ICONERROR | MB_OK,
         );
     }
 }
