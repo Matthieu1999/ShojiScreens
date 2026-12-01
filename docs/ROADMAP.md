@@ -1,0 +1,132 @@
+# Roadmap
+
+ShojiScreens lets you split each monitor into the layouts you choose and place windows in them,
+by dragging, from presets, and later from a Stream Deck. Windows 11 only.
+
+## Principles
+
+- **Light and native.** One small executable, no runtime to install, nearly nothing running in the background.
+- **The user decides.** Any layout works on any monitor. A 4 × 4 grid on a laptop is the user's call, not ours.
+- **Nothing confusing.** Few concepts, the same words everywhere, a live preview before anything moves,
+  and changes apply as soon as they are made.
+
+## Concepts
+
+These words are used in the interface, the documentation and the code.
+
+| Term | Meaning |
+| --- | --- |
+| Monitor | A physical screen. Recognised across reboots and reconnections. |
+| Layout | A division of a monitor into zones. Defined in proportions, so it fits any monitor. |
+| Zone | One area of a layout, numbered left to right, then top to bottom. |
+| Divider | A line between zones. Dragged in the layout editor. |
+| Favorite layouts | The layouts a monitor shows in its snap bar, in the user's order. |
+| Snap bar | The bar that appears at the top of a monitor while a window is dragged there. |
+| Preset | A saved arrangement: which app goes in which zone of which monitor. |
+
+## Decisions
+
+| Decision | Why |
+| --- | --- |
+| Windows 11 only | Windows 10 support ended in October 2025, and the snap bar is a Windows 11 feature. |
+| Rust and the `windows` crate, one executable | Native, no runtime. Without arguments it runs the background app; with arguments it is the command line. It is built as a GUI program so that launching it never flashes a console window. |
+| Settings window in [Slint](https://slint.dev) | Native rendering, Rust only, small. Its free license requires the Slint attribution in the About page. |
+| Layouts are split trees | A monitor is split into columns or rows, and each part can be split again independently. Moving a divider moves only that divider, zones never overlap or leave gaps, and every Windows layout fits this model. |
+| No layout is restricted by monitor size | The user chooses. |
+| Our snap bar replaces the Windows one | Windows has no documented setting for its bar. We never change Windows settings ourselves: a button opens the right Windows Settings page so the user can turn the Windows bar off. |
+| Presets: "Launch if not running" per app | One checkbox covers both "place open windows" and "open and place". |
+| Settings in `%APPDATA%\ShojiScreens\settings.json` | Shared by the background app, the settings window and the command line. Easy to back up. |
+| Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
+
+## Built-in layouts
+
+Built-in layouts are read-only, but any of them can be duplicated and edited.
+
+- 2 columns
+- 2 columns, two thirds and one third
+- 3 columns
+- 3 columns, wide center (1 : 2 : 1)
+- 4 columns
+- Half and two stacked quarters
+- 2 × 2, 3 × 2 and 4 × 2 grids
+- 2 rows and 3 rows, for portrait monitors
+
+## Milestones
+
+Each milestone ends with something usable, and each item is one pull request or a few.
+
+### M0: Foundation (done)
+
+- `snap <grid> <zone>` on the foreground window, accurate to the pixel at any display scale.
+- Repository rules: hooks, CI, gitleaks.
+
+### M1: Layout engine and monitors
+
+- Split-tree layouts, the built-in layouts, and the settings file.
+- Monitor detection with stable identity. A disconnected monitor keeps its settings for when it returns.
+- Command line: `snap <layout> <zone> [--monitor <n>]`, where `<zone>` can be a span `A-B`.
+  `list` prints the monitors and layouts, as text or `--json`.
+
+### M2: Background app and snap bar
+
+- Tray icon with Settings, Presets, Pause and Quit. Single instance. Optional start with Windows.
+- While a window is dragged to the top of a monitor, the snap bar shows that monitor's favorite layouts.
+  Hovering a zone previews it at full size on the monitor. Releasing places the window there;
+  moving away cancels.
+- When the Windows bar is still on, a notice explains the conflict and opens
+  Settings > System > Multitasking.
+
+### M3: Settings window
+
+- **Monitors**: the monitors drawn as Windows arranges them. Selecting one sets its favorite layouts
+  (add, remove, reorder) and turns its snap bar on or off.
+- **Layouts**: the library of built-in and custom layouts. "New layout" starts from a built-in layout
+  or from N columns × M rows. The editor shows the layout at the monitor's proportions. Any divider
+  can be dragged, any zone can be split into columns or rows, and any split can be removed.
+  Dividers stick to common fractions (½, ⅓, ¼) unless Alt is held.
+- **General**: start with Windows, the Windows snap bar notice, About (version, license, Slint attribution).
+- Every interface string is translatable from the start.
+
+### M4: Presets
+
+- A preset is a name and a list of entries. An entry is an app, chosen from open windows or from
+  an `.exe` (Microsoft Store apps included), with an optional window title filter, plus a monitor,
+  a layout, a zone or span, and "Launch if not running".
+- Activate from the tray, the settings window, or `preset "<name>"` on the command line.
+- Each entry takes one window, the most recently used first. Two entries for the same app
+  take two different windows.
+- A launched app is placed as soon as its window appears, with a 15-second limit.
+  An entry whose monitor is disconnected is skipped.
+- `snap` also accepts `--app <exe>` and `--launch`, to target a specific app like the
+  Elgato Window Mover actions do.
+
+### M5: Release 1.0
+
+- CI builds a portable zip and attaches it to a GitHub Release for every version tag.
+- French translation.
+- README with screenshots and short animations.
+- Decide on code signing. Unsigned executables trigger a SmartScreen warning, and signing has a yearly cost.
+
+### M6: Stream Deck (version 2)
+
+- Elgato plugin with two actions: "Snap to zone" (foreground window or a chosen app,
+  optionally launched) and "Activate preset". Its settings list monitors, layouts and presets
+  through `list --json`.
+- Other decks and macro tools (Loupedeck, Touch Portal, AutoHotkey, shortcuts) use the command line.
+
+## Not planned
+
+These are left out until someone asks for them:
+
+- Keyboard shortcuts per zone.
+- A full-screen zone overlay while holding Shift during a drag.
+- Gaps between zones.
+- Free-form or overlapping zones.
+- Awareness of virtual desktops.
+- Re-applying presets when a monitor is reconnected.
+
+## Known limits
+
+- Windows of apps running as administrator can only be moved if ShojiScreens also runs as administrator.
+  This is a Windows security rule.
+- Fixed-size windows are refused, and some apps enforce a minimum size that can exceed a small zone.
