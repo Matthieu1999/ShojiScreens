@@ -71,18 +71,134 @@ component Hint inherits Text {
     font-size: 12px;
 }
 
-component HelpSection inherits VerticalLayout {
+// A tab's content, centered with a readable width once the window is wide. The content takes
+// the space first, up to its width; the margins on both sides take the rest.
+component Page inherits HorizontalLayout {
+    in property <length> content-width: 1240px;
+    Rectangle { horizontal-stretch: 1; }
+    VerticalLayout {
+        max-width: root.content-width;
+        horizontal-stretch: 1000;
+        @children
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
+// A group of settings or of help, raised from the background, as in Windows Settings.
+component Card inherits Rectangle {
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.border;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        @children
+    }
+}
+
+component SectionTitle inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+// A setting: its name and what it does on the left, its control on the right.
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> description;
+    spacing: 24px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.title;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        if root.description != "": Text {
+            text: root.description;
+            wrap: word-wrap;
+            font-size: 12px;
+            color: Palette.alternate-foreground;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+// A help topic: a numbered heading, then its points.
+component HelpCard inherits Card {
+    in property <int> number;
     in property <string> heading;
-    in property <string> body;
-    spacing: 4px;
+    HorizontalLayout {
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Palette.accent-background;
+            Text {
+                text: root.number;
+                color: Palette.accent-foreground;
+                font-weight: 600;
+            }
+        }
+        Text {
+            text: root.heading;
+            font-size: 16px;
+            font-weight: 600;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    VerticalLayout {
+        padding-left: 40px;
+        spacing: 8px;
+        @children
+    }
+}
+
+component Bullet inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 10px;
     Text {
-        text: root.heading;
-        font-size: 15px;
-        font-weight: 600;
+        text: "•";
+        color: Palette.accent-background;
+        vertical-alignment: top;
     }
     Text {
-        text: root.body;
+        text: root.text;
         wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+// A command, in a fixed-width font, with what it does.
+component Code inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    background: Palette.background;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Palette.border;
+    VerticalLayout {
+        padding: 10px;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            font-family: "Consolas";
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.note;
+            font-size: 12px;
+            wrap: word-wrap;
+            color: Palette.alternate-foreground;
+        }
     }
 }
 
@@ -186,119 +302,121 @@ export component SettingsWindow inherits Window {
         TabWidget {
             Tab {
                 title: @tr("Monitors");
-                HorizontalBox {
-                    VerticalBox {
-                        horizontal-stretch: 1;
-                        Title { text: @tr("Your monitors"); }
-                        Hint { text: @tr("Arranged as in Windows. Select one to set its snap bar."); }
-                        arrangement := Rectangle {
-                            vertical-stretch: 1;
-                            min-height: 200px;
-                            area := Rectangle {
-                                width: min(parent.width, parent.height * root.arrangement-ratio);
-                                height: self.width / root.arrangement-ratio;
-                                for m[i] in root.monitors: Rectangle {
-                                    x: m.x * area.width + 4px;
-                                    y: m.y * area.height + 4px;
-                                    width: m.w * area.width - 8px;
-                                    height: m.h * area.height - 8px;
-                                    border-radius: 8px;
-                                    background: i == root.selected-monitor ? Palette.selection-background : Palette.control-background;
-                                    border-width: i == root.selected-monitor ? 3px : 1px;
-                                    border-color: i == root.selected-monitor ? Palette.accent-background : Palette.border;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Monitor {}: {}", m.number, m.name);
-                                    accessible-action-default => { root.select-monitor(i); }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        padding: 6px;
-                                        Text {
-                                            text: m.number;
-                                            font-size: 26px;
-                                            font-weight: 600;
-                                            horizontal-alignment: center;
+                Page {
+                    HorizontalBox {
+                        VerticalBox {
+                            horizontal-stretch: 1;
+                            Title { text: @tr("Your monitors"); }
+                            Hint { text: @tr("Arranged as in Windows. Select one to set its snap bar."); }
+                            arrangement := Rectangle {
+                                vertical-stretch: 1;
+                                min-height: 200px;
+                                area := Rectangle {
+                                    width: min(parent.width, parent.height * root.arrangement-ratio);
+                                    height: self.width / root.arrangement-ratio;
+                                    for m[i] in root.monitors: Rectangle {
+                                        x: m.x * area.width + 4px;
+                                        y: m.y * area.height + 4px;
+                                        width: m.w * area.width - 8px;
+                                        height: m.h * area.height - 8px;
+                                        border-radius: 8px;
+                                        background: i == root.selected-monitor ? Palette.selection-background : Palette.control-background;
+                                        border-width: i == root.selected-monitor ? 3px : 1px;
+                                        border-color: i == root.selected-monitor ? Palette.accent-background : Palette.border;
+                                        accessible-role: button;
+                                        accessible-label: @tr("Monitor {}: {}", m.number, m.name);
+                                        accessible-action-default => { root.select-monitor(i); }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            padding: 6px;
+                                            Text {
+                                                text: m.number;
+                                                font-size: 26px;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                            }
+                                            Text {
+                                                text: m.primary ? @tr("{} (main)", m.name) : m.name;
+                                                horizontal-alignment: center;
+                                                overflow: elide;
+                                            }
                                         }
-                                        Text {
-                                            text: m.primary ? @tr("{} (main)", m.name) : m.name;
-                                            horizontal-alignment: center;
-                                            overflow: elide;
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.select-monitor(i); }
                                         }
-                                    }
-                                    TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.select-monitor(i); }
                                     }
                                 }
                             }
                         }
-                    }
-                    VerticalBox {
-                        width: 420px;
-                        Title { text: root.monitor-title; }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: @tr("Show the snap bar on this monitor");
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                            }
-                            Switch {
-                                checked <=> root.monitor-snap-bar;
-                                accessible-label: @tr("Show the snap bar on this monitor");
-                                toggled => { root.set-snap-bar(self.checked); }
-                            }
-                        }
-                        CheckBox {
-                            text: @tr("Use its own layouts on this monitor");
-                            checked <=> root.monitor-own-favorites;
-                            toggled => { root.set-own-favorites(self.checked); }
-                        }
-                        Hint {
-                            text: root.monitor-own-favorites
-                                ? @tr("These layouts show only in this monitor's snap bar, in this order.")
-                                : @tr("These layouts show in the snap bar of every monitor without its own layouts, in this order.");
-                        }
-                        ListView {
-                            vertical-stretch: 1;
-                            for f[i] in root.favorites: HorizontalBox {
-                                Thumb {
-                                    zones: f.zones;
-                                    ratio: root.thumb-ratio;
-                                    width: 120px;
-                                }
+                        VerticalBox {
+                            width: 420px;
+                            Title { text: root.monitor-title; }
+                            HorizontalLayout {
+                                spacing: 8px;
                                 Text {
-                                    text: f.name;
+                                    text: @tr("Show the snap bar on this monitor");
                                     horizontal-stretch: 1;
                                     vertical-alignment: center;
-                                    overflow: elide;
                                 }
-                                Button {
-                                    text: "↑";
-                                    enabled: i > 0;
-                                    accessible-label: @tr("Move up");
-                                    clicked => { root.move-favorite(i, -1); }
-                                }
-                                Button {
-                                    text: "↓";
-                                    enabled: i < root.favorites.length - 1;
-                                    accessible-label: @tr("Move down");
-                                    clicked => { root.move-favorite(i, 1); }
-                                }
-                                Button {
-                                    text: @tr("Remove");
-                                    clicked => { root.remove-favorite(i); }
+                                Switch {
+                                    checked <=> root.monitor-snap-bar;
+                                    accessible-label: @tr("Show the snap bar on this monitor");
+                                    toggled => { root.set-snap-bar(self.checked); }
                                 }
                             }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            add := ComboBox {
-                                model: root.layout-names;
-                                horizontal-stretch: 1;
+                            CheckBox {
+                                text: @tr("Use its own layouts on this monitor");
+                                checked <=> root.monitor-own-favorites;
+                                toggled => { root.set-own-favorites(self.checked); }
                             }
-                            Button {
-                                text: @tr("Add to the snap bar");
-                                clicked => { root.add-favorite(add.current-index); }
+                            Hint {
+                                text: root.monitor-own-favorites
+                                    ? @tr("These layouts show only in this monitor's snap bar, in this order.")
+                                    : @tr("These layouts show in the snap bar of every monitor without its own layouts, in this order.");
+                            }
+                            ListView {
+                                vertical-stretch: 1;
+                                for f[i] in root.favorites: HorizontalBox {
+                                    Thumb {
+                                        zones: f.zones;
+                                        ratio: root.thumb-ratio;
+                                        width: 120px;
+                                    }
+                                    Text {
+                                        text: f.name;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Button {
+                                        text: "↑";
+                                        enabled: i > 0;
+                                        accessible-label: @tr("Move up");
+                                        clicked => { root.move-favorite(i, -1); }
+                                    }
+                                    Button {
+                                        text: "↓";
+                                        enabled: i < root.favorites.length - 1;
+                                        accessible-label: @tr("Move down");
+                                        clicked => { root.move-favorite(i, 1); }
+                                    }
+                                    Button {
+                                        text: @tr("Remove");
+                                        clicked => { root.remove-favorite(i); }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                add := ComboBox {
+                                    model: root.layout-names;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: @tr("Add to the snap bar");
+                                    clicked => { root.add-favorite(add.current-index); }
+                                }
                             }
                         }
                     }
@@ -307,197 +425,199 @@ export component SettingsWindow inherits Window {
 
             Tab {
                 title: @tr("Layouts");
-                HorizontalBox {
-                    VerticalBox {
-                        width: 320px;
-                        ListView {
-                            vertical-stretch: 1;
-                            for l[i] in root.layouts: Rectangle {
-                                height: 64px;
-                                border-radius: 6px;
-                                background: i == root.selected-layout ? Palette.selection-background : transparent;
-                                accessible-role: list-item;
-                                accessible-label: l.name;
-                                accessible-item-selected: i == root.selected-layout;
-                                accessible-action-default => { root.select-layout(i); }
-                                HorizontalLayout {
-                                    padding: 8px;
-                                    spacing: 12px;
-                                    Thumb {
-                                        zones: l.zones;
-                                        ratio: root.thumb-ratio;
-                                        width: 84px;
-                                        y: (parent.height - self.height) / 2;
-                                    }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Text {
-                                            text: l.name;
-                                            overflow: elide;
-                                        }
-                                        Hint {
-                                            text: l.builtin ? @tr("Built-in") : l.id;
-                                            wrap: no-wrap;
-                                            overflow: elide;
-                                        }
-                                    }
-                                }
-                                TouchArea {
-                                    clicked => { root.select-layout(i); }
-                                }
-                            }
-                        }
-                        Hint { text: @tr("New grid, then shape it in the editor:"); }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            cols := SpinBox {
-                                minimum: 1;
-                                maximum: 8;
-                                value: 3;
-                                width: 92px;
-                                accessible-label: @tr("Columns");
-                            }
-                            Text {
-                                text: "×";
-                                vertical-alignment: center;
-                            }
-                            rows := SpinBox {
-                                minimum: 1;
-                                maximum: 8;
-                                value: 2;
-                                width: 92px;
-                                accessible-label: @tr("Rows");
-                            }
-                            Button {
-                                text: @tr("Create");
-                                clicked => { root.new-grid(cols.value, rows.value); }
-                            }
-                        }
-                    }
-                    VerticalBox {
-                        horizontal-stretch: 1;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                text <=> root.layout-name;
-                                enabled: !root.layout-builtin;
-                                horizontal-stretch: 1;
-                                accessible-label: @tr("Layout name");
-                                edited(text) => { root.rename-layout(text); }
-                            }
-                            Button {
-                                text: @tr("Duplicate");
-                                clicked => { root.duplicate-layout(); }
-                            }
-                            Button {
-                                text: @tr("Delete");
-                                enabled: !root.layout-builtin;
-                                clicked => { root.delete-layout(); }
-                            }
-                        }
-                        Hint {
-                            text: root.layout-builtin
-                                ? @tr("Built-in layouts cannot be changed. Duplicate this one to edit a copy.")
-                                : @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}", root.layout-id);
-                        }
-                        editor := Rectangle {
-                            vertical-stretch: 1;
-                            min-height: 220px;
-                            canvas := Rectangle {
-                                width: min(parent.width, parent.height * root.monitor-ratio);
-                                height: self.width / root.monitor-ratio;
-                                x: (parent.width - self.width) / 2;
-                                y: (parent.height - self.height) / 2;
-                                border-radius: 8px;
-                                background: Palette.alternate-background;
-                                for z in root.editor-zones: Rectangle {
-                                    x: z.x * canvas.width + 3px;
-                                    y: z.y * canvas.height + 3px;
-                                    width: max(0px, z.w * canvas.width - 6px);
-                                    height: max(0px, z.h * canvas.height - 6px);
+                Page {
+                    HorizontalBox {
+                        VerticalBox {
+                            width: 320px;
+                            ListView {
+                                vertical-stretch: 1;
+                                for l[i] in root.layouts: Rectangle {
+                                    height: 64px;
                                     border-radius: 6px;
-                                    background: z.selected ? Palette.accent-background : Palette.control-background;
-                                    border-width: 1px;
-                                    border-color: Palette.border;
-                                    accessible-role: button;
-                                    accessible-label: @tr("Zone {}", z.number);
-                                    accessible-action-default => { root.select-zone(z.number - 1); }
-                                    Text {
-                                        text: z.number;
-                                        font-size: 22px;
-                                        font-weight: 600;
-                                        color: z.selected ? Palette.accent-foreground : Palette.foreground;
+                                    background: i == root.selected-layout ? Palette.selection-background : transparent;
+                                    accessible-role: list-item;
+                                    accessible-label: l.name;
+                                    accessible-item-selected: i == root.selected-layout;
+                                    accessible-action-default => { root.select-layout(i); }
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        spacing: 12px;
+                                        Thumb {
+                                            zones: l.zones;
+                                            ratio: root.thumb-ratio;
+                                            width: 84px;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Text {
+                                                text: l.name;
+                                                overflow: elide;
+                                            }
+                                            Hint {
+                                                text: l.builtin ? @tr("Built-in") : l.id;
+                                                wrap: no-wrap;
+                                                overflow: elide;
+                                            }
+                                        }
                                     }
                                     TouchArea {
-                                        clicked => { root.select-zone(z.number - 1); }
+                                        clicked => { root.select-layout(i); }
                                     }
                                 }
-                                for d in root.editor-dividers: TouchArea {
-                                    property <length> grab: 12px;
-                                    property <bool> free;
-                                    // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
-                                    x: d.vertical ? d.at * canvas.width - self.grab / 2 : d.start * canvas.width + self.grab / 2;
-                                    y: d.vertical ? d.start * canvas.height + self.grab / 2 : d.at * canvas.height - self.grab / 2;
-                                    width: d.vertical ? self.grab : max(0px, (d.end - d.start) * canvas.width - self.grab);
-                                    height: d.vertical ? max(0px, (d.end - d.start) * canvas.height - self.grab) : self.grab;
-                                    enabled: !root.layout-builtin;
-                                    mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
-                                    // Keyboard and screen reader users move lines by 1 % steps.
-                                    accessible-role: slider;
-                                    accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
-                                    accessible-value: round(d.at * 100) + "%";
-                                    accessible-enabled: !root.layout-builtin;
-                                    accessible-action-increment => {
-                                        root.move-divider(d.id, d.at + 0.01, true);
-                                        root.divider-released();
-                                    }
-                                    accessible-action-decrement => {
-                                        root.move-divider(d.id, d.at - 0.01, true);
-                                        root.divider-released();
-                                    }
-                                    pointer-event(e) => {
-                                        if (e.kind == PointerEventKind.down) {
-                                            self.free = e.modifiers.alt;
-                                        } else if (e.kind == PointerEventKind.up) {
-                                            root.divider-released();
-                                        }
-                                    }
-                                    moved => {
-                                        if (self.pressed) {
-                                            // Keep the line where it was grabbed, relative to the cursor.
-                                            root.move-divider(d.id, d.vertical
-                                                ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / canvas.width
-                                                : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / canvas.height, self.free);
-                                        }
-                                    }
-                                    Rectangle {
-                                        x: d.vertical ? (parent.width - self.width) / 2 : 0;
-                                        y: d.vertical ? 0 : (parent.height - self.height) / 2;
-                                        width: d.vertical ? 4px : parent.width;
-                                        height: d.vertical ? parent.height : 4px;
-                                        border-radius: 2px;
-                                        background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
-                                    }
+                            }
+                            Hint { text: @tr("New grid, then shape it in the editor:"); }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                cols := SpinBox {
+                                    minimum: 1;
+                                    maximum: 8;
+                                    value: 3;
+                                    width: 92px;
+                                    accessible-label: @tr("Columns");
+                                }
+                                Text {
+                                    text: "×";
+                                    vertical-alignment: center;
+                                }
+                                rows := SpinBox {
+                                    minimum: 1;
+                                    maximum: 8;
+                                    value: 2;
+                                    width: 92px;
+                                    accessible-label: @tr("Rows");
+                                }
+                                Button {
+                                    text: @tr("Create");
+                                    clicked => { root.new-grid(cols.value, rows.value); }
                                 }
                             }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Button {
-                                text: @tr("Split into columns");
-                                enabled: !root.layout-builtin && root.selected-zone >= 0;
-                                clicked => { root.split-zone(true); }
+                        VerticalBox {
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit {
+                                    text <=> root.layout-name;
+                                    enabled: !root.layout-builtin;
+                                    horizontal-stretch: 1;
+                                    accessible-label: @tr("Layout name");
+                                    edited(text) => { root.rename-layout(text); }
+                                }
+                                Button {
+                                    text: @tr("Duplicate");
+                                    clicked => { root.duplicate-layout(); }
+                                }
+                                Button {
+                                    text: @tr("Delete");
+                                    enabled: !root.layout-builtin;
+                                    clicked => { root.delete-layout(); }
+                                }
                             }
-                            Button {
-                                text: @tr("Split into rows");
-                                enabled: !root.layout-builtin && root.selected-zone >= 0;
-                                clicked => { root.split-zone(false); }
+                            Hint {
+                                text: root.layout-builtin
+                                    ? @tr("Built-in layouts cannot be changed. Duplicate this one to edit a copy.")
+                                    : @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}", root.layout-id);
                             }
-                            Button {
-                                text: @tr("Remove zone");
-                                enabled: !root.layout-builtin && root.selected-zone >= 0 && root.editor-zones.length > 1;
-                                clicked => { root.remove-zone(); }
+                            editor := Rectangle {
+                                vertical-stretch: 1;
+                                min-height: 220px;
+                                canvas := Rectangle {
+                                    width: min(parent.width, parent.height * root.monitor-ratio);
+                                    height: self.width / root.monitor-ratio;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 8px;
+                                    background: Palette.alternate-background;
+                                    for z in root.editor-zones: Rectangle {
+                                        x: z.x * canvas.width + 3px;
+                                        y: z.y * canvas.height + 3px;
+                                        width: max(0px, z.w * canvas.width - 6px);
+                                        height: max(0px, z.h * canvas.height - 6px);
+                                        border-radius: 6px;
+                                        background: z.selected ? Palette.accent-background : Palette.control-background;
+                                        border-width: 1px;
+                                        border-color: Palette.border;
+                                        accessible-role: button;
+                                        accessible-label: @tr("Zone {}", z.number);
+                                        accessible-action-default => { root.select-zone(z.number - 1); }
+                                        Text {
+                                            text: z.number;
+                                            font-size: 22px;
+                                            font-weight: 600;
+                                            color: z.selected ? Palette.accent-foreground : Palette.foreground;
+                                        }
+                                        TouchArea {
+                                            clicked => { root.select-zone(z.number - 1); }
+                                        }
+                                    }
+                                    for d in root.editor-dividers: TouchArea {
+                                        property <length> grab: 12px;
+                                        property <bool> free;
+                                        // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
+                                        x: d.vertical ? d.at * canvas.width - self.grab / 2 : d.start * canvas.width + self.grab / 2;
+                                        y: d.vertical ? d.start * canvas.height + self.grab / 2 : d.at * canvas.height - self.grab / 2;
+                                        width: d.vertical ? self.grab : max(0px, (d.end - d.start) * canvas.width - self.grab);
+                                        height: d.vertical ? max(0px, (d.end - d.start) * canvas.height - self.grab) : self.grab;
+                                        enabled: !root.layout-builtin;
+                                        mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+                                        // Keyboard and screen reader users move lines by 1 % steps.
+                                        accessible-role: slider;
+                                        accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
+                                        accessible-value: round(d.at * 100) + "%";
+                                        accessible-enabled: !root.layout-builtin;
+                                        accessible-action-increment => {
+                                            root.move-divider(d.id, d.at + 0.01, true);
+                                            root.divider-released();
+                                        }
+                                        accessible-action-decrement => {
+                                            root.move-divider(d.id, d.at - 0.01, true);
+                                            root.divider-released();
+                                        }
+                                        pointer-event(e) => {
+                                            if (e.kind == PointerEventKind.down) {
+                                                self.free = e.modifiers.alt;
+                                            } else if (e.kind == PointerEventKind.up) {
+                                                root.divider-released();
+                                            }
+                                        }
+                                        moved => {
+                                            if (self.pressed) {
+                                                // Keep the line where it was grabbed, relative to the cursor.
+                                                root.move-divider(d.id, d.vertical
+                                                    ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / canvas.width
+                                                    : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / canvas.height, self.free);
+                                            }
+                                        }
+                                        Rectangle {
+                                            x: d.vertical ? (parent.width - self.width) / 2 : 0;
+                                            y: d.vertical ? 0 : (parent.height - self.height) / 2;
+                                            width: d.vertical ? 4px : parent.width;
+                                            height: d.vertical ? parent.height : 4px;
+                                            border-radius: 2px;
+                                            background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Button {
+                                    text: @tr("Split into columns");
+                                    enabled: !root.layout-builtin && root.selected-zone >= 0;
+                                    clicked => { root.split-zone(true); }
+                                }
+                                Button {
+                                    text: @tr("Split into rows");
+                                    enabled: !root.layout-builtin && root.selected-zone >= 0;
+                                    clicked => { root.split-zone(false); }
+                                }
+                                Button {
+                                    text: @tr("Remove zone");
+                                    enabled: !root.layout-builtin && root.selected-zone >= 0 && root.editor-zones.length > 1;
+                                    clicked => { root.remove-zone(); }
+                                }
                             }
                         }
                     }
@@ -506,163 +626,165 @@ export component SettingsWindow inherits Window {
 
             Tab {
                 title: @tr("Presets");
-                HorizontalBox {
-                    VerticalBox {
-                        width: 240px;
-                        ListView {
-                            vertical-stretch: 1;
-                            for p[i] in root.presets: Rectangle {
-                                height: 40px;
-                                border-radius: 6px;
-                                background: i == root.selected-preset ? Palette.selection-background : transparent;
-                                accessible-role: list-item;
-                                accessible-label: p;
-                                accessible-item-selected: i == root.selected-preset;
-                                accessible-action-default => { root.select-preset(i); }
-                                Text {
-                                    x: 12px;
-                                    text: p;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                                TouchArea {
-                                    clicked => { root.select-preset(i); }
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Button {
-                                text: @tr("New preset");
-                                clicked => { root.new-preset(); }
-                            }
-                            Button {
-                                text: @tr("Delete");
-                                enabled: root.selected-preset >= 0;
-                                clicked => { root.delete-preset(); }
-                            }
-                        }
-                    }
-                    if root.selected-preset < 0: VerticalBox {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Hint {
-                            horizontal-alignment: center;
-                            text: @tr("A preset puts your apps in their zones in one go. Create one to start.");
-                        }
-                    }
-                    if root.selected-preset >= 0: VerticalBox {
-                        horizontal-stretch: 1;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            LineEdit {
-                                text <=> root.preset-name;
-                                horizontal-stretch: 1;
-                                accessible-label: @tr("Preset name");
-                                edited(text) => { root.rename-preset(text); }
-                            }
-                            Button {
-                                text: @tr("Activate now");
-                                primary: true;
-                                enabled: root.entries.length > 0;
-                                clicked => { root.activate-preset(); }
-                            }
-                        }
-                        Hint { text: @tr("Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\"", root.preset-name); }
-                        ListView {
-                            vertical-stretch: 1;
-                            for e[i] in root.entries: Rectangle {
-                                height: 120px;
-                                VerticalLayout {
-                                    padding: 8px;
-                                    spacing: 6px;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        Text {
-                                            text: e.app;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                            min-width: 120px;
-                                        }
-                                        LineEdit {
-                                            text: e.title;
-                                            placeholder-text: @tr("Window title contains (optional)");
-                                            horizontal-stretch: 1;
-                                            accessible-label: @tr("Window title filter for {}", e.app);
-                                            edited(text) => { root.set-entry-title(i, text); }
-                                        }
-                                        CheckBox {
-                                            text: @tr("Launch if not running");
-                                            checked: e.launch;
-                                            toggled => { root.set-entry-launch(i, self.checked); }
-                                        }
-                                        Button {
-                                            text: @tr("Remove");
-                                            clicked => { root.remove-entry(i); }
-                                        }
+                Page {
+                    HorizontalBox {
+                        VerticalBox {
+                            width: 240px;
+                            ListView {
+                                vertical-stretch: 1;
+                                for p[i] in root.presets: Rectangle {
+                                    height: 40px;
+                                    border-radius: 6px;
+                                    background: i == root.selected-preset ? Palette.selection-background : transparent;
+                                    accessible-role: list-item;
+                                    accessible-label: p;
+                                    accessible-item-selected: i == root.selected-preset;
+                                    accessible-action-default => { root.select-preset(i); }
+                                    Text {
+                                        x: 12px;
+                                        text: p;
+                                        vertical-alignment: center;
+                                        overflow: elide;
                                     }
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            ComboBox {
-                                                model: root.monitor-names;
-                                                current-index: e.monitor;
-                                                width: 200px;
-                                                selected => { root.set-entry-monitor(i, self.current-index); }
-                                            }
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            ComboBox {
-                                                model: root.layout-names;
-                                                current-index: e.layout;
-                                                width: 200px;
-                                                selected => { root.set-entry-layout(i, self.current-index); }
-                                            }
-                                        }
-                                        ZonePicker {
-                                            zones: e.zones;
-                                            ratio: e.ratio;
-                                            width: min(220px, 64px * e.ratio);
-                                            picked(z, extend) => { root.set-entry-zone(i, z, extend); }
-                                        }
-                                        Text {
-                                            text: e.problem == 1 ? @tr("This monitor is not connected.")
-                                                : e.problem == 2 ? @tr("This layout no longer exists.")
-                                                : e.problem == 3 ? @tr("Choose a zone.") : "";
-                                            color: #e8a33d;
-                                            vertical-alignment: center;
-                                            wrap: word-wrap;
-                                            horizontal-stretch: 1;
-                                        }
+                                    TouchArea {
+                                        clicked => { root.select-preset(i); }
                                     }
                                 }
-                                Rectangle {
-                                    y: parent.height - 1px;
-                                    height: 1px;
-                                    background: Palette.border;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                Button {
+                                    text: @tr("New preset");
+                                    clicked => { root.new-preset(); }
+                                }
+                                Button {
+                                    text: @tr("Delete");
+                                    enabled: root.selected-preset >= 0;
+                                    clicked => { root.delete-preset(); }
                                 }
                             }
                         }
-                        HorizontalLayout {
-                            spacing: 8px;
-                            open := ComboBox {
-                                model: root.open-windows;
-                                horizontal-stretch: 1;
+                        if root.selected-preset < 0: VerticalBox {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Hint {
+                                horizontal-alignment: center;
+                                text: @tr("A preset puts your apps in their zones in one go. Create one to start.");
                             }
-                            Button {
-                                text: @tr("Add this app");
-                                enabled: root.open-windows.length > 0;
-                                clicked => { root.add-open-window(open.current-index); }
+                        }
+                        if root.selected-preset >= 0: VerticalBox {
+                            horizontal-stretch: 1;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                LineEdit {
+                                    text <=> root.preset-name;
+                                    horizontal-stretch: 1;
+                                    accessible-label: @tr("Preset name");
+                                    edited(text) => { root.rename-preset(text); }
+                                }
+                                Button {
+                                    text: @tr("Activate now");
+                                    primary: true;
+                                    enabled: root.entries.length > 0;
+                                    clicked => { root.activate-preset(); }
+                                }
                             }
-                            Button {
-                                text: @tr("Refresh");
-                                clicked => { root.refresh-open-windows(); }
+                            Hint { text: @tr("Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\"", root.preset-name); }
+                            ListView {
+                                vertical-stretch: 1;
+                                for e[i] in root.entries: Rectangle {
+                                    height: 120px;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 6px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: e.app;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                                min-width: 120px;
+                                            }
+                                            LineEdit {
+                                                text: e.title;
+                                                placeholder-text: @tr("Window title contains (optional)");
+                                                horizontal-stretch: 1;
+                                                accessible-label: @tr("Window title filter for {}", e.app);
+                                                edited(text) => { root.set-entry-title(i, text); }
+                                            }
+                                            CheckBox {
+                                                text: @tr("Launch if not running");
+                                                checked: e.launch;
+                                                toggled => { root.set-entry-launch(i, self.checked); }
+                                            }
+                                            Button {
+                                                text: @tr("Remove");
+                                                clicked => { root.remove-entry(i); }
+                                            }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                ComboBox {
+                                                    model: root.monitor-names;
+                                                    current-index: e.monitor;
+                                                    width: 200px;
+                                                    selected => { root.set-entry-monitor(i, self.current-index); }
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                ComboBox {
+                                                    model: root.layout-names;
+                                                    current-index: e.layout;
+                                                    width: 200px;
+                                                    selected => { root.set-entry-layout(i, self.current-index); }
+                                                }
+                                            }
+                                            ZonePicker {
+                                                zones: e.zones;
+                                                ratio: e.ratio;
+                                                width: min(220px, 64px * e.ratio);
+                                                picked(z, extend) => { root.set-entry-zone(i, z, extend); }
+                                            }
+                                            Text {
+                                                text: e.problem == 1 ? @tr("This monitor is not connected.")
+                                                    : e.problem == 2 ? @tr("This layout no longer exists.")
+                                                    : e.problem == 3 ? @tr("Choose a zone.") : "";
+                                                color: #e8a33d;
+                                                vertical-alignment: center;
+                                                wrap: word-wrap;
+                                                horizontal-stretch: 1;
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        y: parent.height - 1px;
+                                        height: 1px;
+                                        background: Palette.border;
+                                    }
+                                }
                             }
-                            Button {
-                                text: @tr("Add a program…");
-                                clicked => { root.add-program(); }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                open := ComboBox {
+                                    model: root.open-windows;
+                                    horizontal-stretch: 1;
+                                }
+                                Button {
+                                    text: @tr("Add this app");
+                                    enabled: root.open-windows.length > 0;
+                                    clicked => { root.add-open-window(open.current-index); }
+                                }
+                                Button {
+                                    text: @tr("Refresh");
+                                    clicked => { root.refresh-open-windows(); }
+                                }
+                                Button {
+                                    text: @tr("Add a program…");
+                                    clicked => { root.add-program(); }
+                                }
                             }
                         }
                     }
@@ -671,110 +793,134 @@ export component SettingsWindow inherits Window {
 
             Tab {
                 title: @tr("General");
-                VerticalBox {
-                    alignment: start;
-                    GroupBox {
-                        title: @tr("Startup");
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: @tr("Start ShojiScreens with Windows");
-                                horizontal-stretch: 1;
-                                vertical-alignment: center;
-                            }
-                            Switch {
-                                checked <=> root.start-with-windows;
-                                accessible-label: @tr("Start ShojiScreens with Windows");
-                                toggled => { root.set-start-with-windows(self.checked); }
-                            }
-                        }
-                    }
-                    GroupBox {
-                        title: @tr("Windows snap bar");
+                general := ScrollView {
+                    content-width: self.visible-width;
+                    Page {
+                        width: general.visible-width;
+                        content-width: 760px;
+                        padding: 24px;
                         VerticalLayout {
-                            spacing: 8px;
-                            HorizontalLayout {
+                            alignment: start;
+                            spacing: 28px;
+                            VerticalLayout {
                                 spacing: 8px;
-                                Text {
-                                    text: @tr("Show snap layouts when I drag a window to the top of my screen");
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                }
-                                Switch {
-                                    checked <=> root.windows-bar;
-                                    accessible-label: @tr("Show snap layouts when I drag a window to the top of my screen");
-                                    toggled => { root.set-windows-bar(self.checked); }
-                                }
-                            }
-                            Hint { text: @tr("This Windows setting draws the Windows snap bar at the same place as the ShojiScreens bar, over it. Keep it off to use ShojiScreens."); }
-                            if root.explorer-restart-needed: VerticalLayout {
-                                spacing: 8px;
-                                Text {
-                                    wrap: word-wrap;
-                                    text: @tr("Windows applies this change when Explorer restarts. The taskbar disappears for a moment, and File Explorer windows close.");
-                                }
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Button {
-                                        text: root.explorer-restarting ? @tr("Restarting Explorer…") : @tr("Restart Explorer now");
-                                        enabled: !root.explorer-restarting;
-                                        primary: true;
-                                        clicked => { root.restart-explorer(); }
+                                SectionTitle { text: @tr("Startup"); }
+                                Card {
+                                    SettingRow {
+                                        title: @tr("Start ShojiScreens with Windows");
+                                        description: @tr("The snap bar only works while ShojiScreens runs, in the notification area.");
+                                        Switch {
+                                            checked <=> root.start-with-windows;
+                                            accessible-label: @tr("Start ShojiScreens with Windows");
+                                            toggled => { root.set-start-with-windows(self.checked); }
+                                        }
                                     }
                                 }
                             }
-                        }
-                    }
-                    GroupBox {
-                        title: @tr("Updates");
-                        VerticalLayout {
-                            spacing: 8px;
-                            HorizontalLayout {
+                            VerticalLayout {
                                 spacing: 8px;
-                                Text {
-                                    horizontal-stretch: 1;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                    text: root.update-state == 1 ? @tr("Checking for updates…")
-                                        : root.update-state == 2 ? @tr("ShojiScreens is up to date.")
-                                        : root.update-state == 3 ? @tr("No version has been published yet.")
-                                        : root.update-state == 4 ? @tr("Version {} is available.", root.update-version)
-                                        : root.update-state == 5 ? @tr("Downloading version {}…", root.update-version)
-                                        : root.update-state == 6 ? @tr("The installer has started. Follow its steps: it closes ShojiScreens before updating it.")
-                                        : root.update-state == 7 ? @tr("The update failed: {}", root.update-error)
-                                        : root.update-state == 8 ? @tr("Version {} is available, but its release has no installer. Open its page to download it.", root.update-version)
-                                        : @tr("ShojiScreens looks for a newer version on GitHub only when you ask.");
-                                }
-                                Button {
-                                    text: @tr("Check for updates");
-                                    enabled: root.update-state != 1 && root.update-state != 5;
-                                    clicked => { root.check-updates(); }
+                                SectionTitle { text: @tr("Windows snap bar"); }
+                                Card {
+                                    SettingRow {
+                                        title: @tr("Show the Windows snap bar");
+                                        description: @tr("The Windows setting \"Show snap layouts when I drag a window to the top of my screen\". Its bar covers the ShojiScreens bar: keep it off.");
+                                        Switch {
+                                            checked <=> root.windows-bar;
+                                            accessible-label: @tr("Show the Windows snap bar");
+                                            toggled => { root.set-windows-bar(self.checked); }
+                                        }
+                                    }
+                                    if root.explorer-restart-needed: Rectangle {
+                                        border-radius: 6px;
+                                        border-width: 1px;
+                                        border-color: Palette.accent-background;
+                                        background: Palette.background;
+                                        HorizontalLayout {
+                                            padding: 12px;
+                                            spacing: 16px;
+                                            Text {
+                                                text: @tr("Windows applies this change when Explorer restarts. The taskbar disappears for a moment, and File Explorer windows close.");
+                                                wrap: word-wrap;
+                                                horizontal-stretch: 1;
+                                                vertical-alignment: center;
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Button {
+                                                    text: root.explorer-restarting ? @tr("Restarting Explorer…") : @tr("Restart Explorer now");
+                                                    enabled: !root.explorer-restarting;
+                                                    primary: true;
+                                                    clicked => { root.restart-explorer(); }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            if root.update-state == 4 || root.update-state == 8: HorizontalLayout {
-                                alignment: start;
+                            VerticalLayout {
                                 spacing: 8px;
-                                if root.update-state == 4: Button {
-                                    text: @tr("Download and install version {}", root.update-version);
-                                    primary: true;
-                                    clicked => { root.install-update(); }
-                                }
-                                Button {
-                                    text: @tr("What's new");
-                                    clicked => { root.open-release-page(); }
+                                SectionTitle { text: @tr("Updates"); }
+                                Card {
+                                    SettingRow {
+                                        title: @tr("Installed version: {}", root.version);
+                                        description: root.update-state == 1 ? @tr("Checking for updates…")
+                                            : root.update-state == 2 ? @tr("ShojiScreens is up to date.")
+                                            : root.update-state == 3 ? @tr("No version has been published yet.")
+                                            : root.update-state == 4 ? @tr("Version {} is available.", root.update-version)
+                                            : root.update-state == 5 ? @tr("Downloading version {}…", root.update-version)
+                                            : root.update-state == 6 ? @tr("The installer has started. Follow its steps: it closes ShojiScreens before updating it.")
+                                            : root.update-state == 7 ? @tr("The update failed: {}", root.update-error)
+                                            : root.update-state == 8 ? @tr("Version {} is available, but its release has no installer. Open its page to download it.", root.update-version)
+                                            : @tr("ShojiScreens looks for a newer version on GitHub only when you ask.");
+                                        Button {
+                                            text: @tr("Check for updates");
+                                            enabled: root.update-state != 1 && root.update-state != 5;
+                                            clicked => { root.check-updates(); }
+                                        }
+                                    }
+                                    if root.update-state == 4 || root.update-state == 8: HorizontalLayout {
+                                        alignment: end;
+                                        spacing: 8px;
+                                        Button {
+                                            text: @tr("What's new");
+                                            clicked => { root.open-release-page(); }
+                                        }
+                                        if root.update-state == 4: Button {
+                                            text: @tr("Download and install version {}", root.update-version);
+                                            primary: true;
+                                            clicked => { root.install-update(); }
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                    GroupBox {
-                        title: @tr("About");
-                        VerticalLayout {
-                            spacing: 8px;
-                            Text { text: "ShojiScreens " + root.version; }
-                            Hint { text: @tr("MIT License. Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."); }
-                            AboutSlint {
-                                preferred-height: 120px;
+                            VerticalLayout {
+                                spacing: 8px;
+                                SectionTitle { text: @tr("About"); }
+                                Card {
+                                    HorizontalLayout {
+                                        spacing: 16px;
+                                        Image {
+                                            source: @image-url("../assets/shojiscreens.png");
+                                            width: 64px;
+                                            height: 64px;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 4px;
+                                            horizontal-stretch: 1;
+                                            Text {
+                                                text: "ShojiScreens";
+                                                font-size: 18px;
+                                                font-weight: 600;
+                                            }
+                                            Hint { text: @tr("Version {} · MIT License", root.version); }
+                                            Hint { text: @tr("Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."); }
+                                        }
+                                    }
+                                    AboutSlint {
+                                        preferred-height: 100px;
+                                    }
+                                }
                             }
                         }
                     }
@@ -785,37 +931,72 @@ export component SettingsWindow inherits Window {
                 title: @tr("Help");
                 help := ScrollView {
                     content-width: self.visible-width;
-                    VerticalLayout {
+                    Page {
                         width: help.visible-width;
-                        padding: 16px;
-                        spacing: 16px;
-                        HelpSection {
-                            heading: @tr("Place a window");
-                            body: @tr("Drag a window by its title bar to the top of a monitor. The snap bar appears with your layouts. Hover a zone: it lights up, and a preview shows where the window will go. Release the mouse to place the window there. To cancel, move away from the bar or press Escape.");
-                        }
-                        HelpSection {
-                            heading: @tr("Choose the layouts of the snap bar");
-                            body: @tr("In Monitors, add, remove and reorder the layouts of the snap bar. All monitors share them; tick \"Use its own layouts on this monitor\" to give a monitor a list of its own. You can also turn the snap bar off on a monitor.");
-                        }
-                        HelpSection {
-                            heading: @tr("Create your own layouts");
-                            body: @tr("In Layouts, create a grid or duplicate a layout, then shape it in the editor. Drag a line to resize the zones next to it: lines stick to halves, thirds and quarters, and holding Alt while you grab one places it freely. Select a zone to split it into columns or rows, or to remove it. Built-in layouts cannot be changed. Every change is saved at once.");
-                        }
-                        HelpSection {
-                            heading: @tr("Place several apps at once");
-                            body: @tr("In Presets, list apps with their monitor, layout and zone, then activate the preset from this window or from the tray icon menu. Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started first.");
-                        }
-                        HelpSection {
-                            heading: @tr("The tray icon");
-                            body: @tr("ShojiScreens runs in the notification area, next to the clock. Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it.");
-                        }
-                        HelpSection {
-                            heading: @tr("Command line, Stream Deck and shortcuts");
-                            body: @tr("Any tool that starts a program can place windows: shojiscreens snap <layout> <zone> places the window in front, with --monitor <n> for another monitor and --app <exe> --launch for a given app. shojiscreens preset <name> activates a preset, and shojiscreens list shows the layout ids and the monitor numbers.");
-                        }
-                        HelpSection {
-                            heading: @tr("Good to know");
-                            body: @tr("Windows draws its own snap bar at the same place: turn it off in General. Windows of apps running as administrator cannot be moved. Your settings are stored in %APPDATA%\\ShojiScreens\\settings.json.");
+                        content-width: 760px;
+                        padding: 24px;
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 16px;
+                            HelpCard {
+                                number: 1;
+                                heading: @tr("Place a window");
+                                Bullet { text: @tr("Drag a window by its title bar to the top of a monitor: the snap bar appears."); }
+                                Bullet { text: @tr("Hover a zone: it lights up, and a preview shows where the window will go."); }
+                                Bullet { text: @tr("Release the mouse to place the window there. Move away from the bar or press Escape to cancel."); }
+                            }
+                            HelpCard {
+                                number: 2;
+                                heading: @tr("Choose the layouts of the snap bar");
+                                Bullet { text: @tr("In Monitors, add, remove and reorder the layouts of the snap bar."); }
+                                Bullet { text: @tr("All monitors share them. Tick \"Use its own layouts on this monitor\" to give one a list of its own."); }
+                                Bullet { text: @tr("A monitor's snap bar can also be turned off."); }
+                            }
+                            HelpCard {
+                                number: 3;
+                                heading: @tr("Create your own layouts");
+                                Bullet { text: @tr("In Layouts, create a grid or duplicate a layout, then shape it in the editor."); }
+                                Bullet { text: @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab one to place it freely."); }
+                                Bullet { text: @tr("Select a zone to split it into columns or rows, or to remove it."); }
+                                Bullet { text: @tr("Built-in layouts cannot be changed. Every change is saved at once."); }
+                            }
+                            HelpCard {
+                                number: 4;
+                                heading: @tr("Place several apps at once");
+                                Bullet { text: @tr("In Presets, list apps with their monitor, layout and zone."); }
+                                Bullet { text: @tr("Activate a preset here or from the tray icon menu. Open windows are placed, the most recently used first."); }
+                                Bullet { text: @tr("Apps marked \"Launch if not running\" are started first."); }
+                            }
+                            HelpCard {
+                                number: 5;
+                                heading: @tr("The tray icon");
+                                Bullet { text: @tr("ShojiScreens runs in the notification area, next to the clock."); }
+                                Bullet { text: @tr("Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it."); }
+                            }
+                            HelpCard {
+                                number: 6;
+                                heading: @tr("Command line, Stream Deck and shortcuts");
+                                Bullet { text: @tr("Any tool that starts a program can place windows with these commands."); }
+                                Code {
+                                    text: "shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]";
+                                    note: @tr("Places the window in front, or the app given with --app, in a zone.");
+                                }
+                                Code {
+                                    text: "shojiscreens preset <name>";
+                                    note: @tr("Activates a preset.");
+                                }
+                                Code {
+                                    text: "shojiscreens list";
+                                    note: @tr("Shows the layout ids, the monitor numbers and the presets.");
+                                }
+                            }
+                            HelpCard {
+                                number: 7;
+                                heading: @tr("Good to know");
+                                Bullet { text: @tr("Windows draws its own snap bar at the same place, over this one: turn it off in General."); }
+                                Bullet { text: @tr("Windows of apps running as administrator cannot be moved."); }
+                                Bullet { text: @tr("Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."); }
+                            }
                         }
                     }
                 }
