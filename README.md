@@ -174,7 +174,7 @@ iscc installer\shojiscreens.iss
 ```
 
 The executable is `target\release\shojiscreens.exe`, and the installer is in `target\installer`.
-CI builds both for every pull request.
+The pre-push hook builds both before every push. GitHub builds them again after each merge to `main`.
 
 - **Icon:** `assets\make-icon.ps1` draws it at every size and writes `assets\shojiscreens.ico`
   and `.png`.
@@ -196,7 +196,8 @@ git config core.hooksPath .githooks
 
 - `pre-commit` blocks commits that contain secrets.
 - `commit-msg` blocks co-author trailers and generated-with lines.
-- `pre-push` runs formatting, lints, tests and a secret scan of the history, like CI.
+- `pre-push` runs the whole CI before anything is pushed: formatting, lints, tests, a secret scan of the
+  history, the release build and the installer. Pull requests are not checked again on GitHub.
 
 ## License
 

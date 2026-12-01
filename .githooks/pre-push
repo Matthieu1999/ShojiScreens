@@ -1,7 +1,19 @@
 #!/bin/sh
-# Run the CI checks locally: nothing leaves the machine if one fails.
+# The project's CI, run here: nothing leaves the machine if a step fails. GitHub does not run it
+# again on pull requests, only after a merge to main.
 set -e
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 gitleaks git --redact --no-banner
+cargo build --release --locked
+
+# The installer, as users get it. Inno Setup is per user or for all users.
+for dir in "$(cygpath -u "$LOCALAPPDATA" 2>/dev/null)/Programs" "/c/Program Files (x86)" "/c/Program Files"; do
+  if [ -f "$dir/Inno Setup 6/ISCC.exe" ]; then
+    "$dir/Inno Setup 6/ISCC.exe" -Qp installer/shojiscreens.iss
+    exit 0
+  fi
+done
+echo "pre-push: Inno Setup 6 is not installed, so the installer was not built" >&2
+exit 1
