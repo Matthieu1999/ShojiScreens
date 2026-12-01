@@ -17,6 +17,32 @@ pub struct Settings {
     pub layouts: Vec<Layout>,
     /// Per-monitor settings, by monitor id.
     pub monitors: BTreeMap<String, MonitorSettings>,
+    pub presets: Vec<Preset>,
+}
+
+/// A saved arrangement: which app goes in which zone of which monitor.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preset {
+    /// Unique: the tray menu and `preset "<name>"` use it.
+    pub name: String,
+    pub entries: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Entry {
+    /// Executable file name that identifies the app's windows, such as `chrome.exe`.
+    pub app: String,
+    /// What starts the app: an executable path, or `shell:AppsFolder\<id>` for a Store app.
+    pub launch: String,
+    /// When not empty, only windows whose title contains it, ignoring case.
+    pub title: String,
+    pub monitor: String,
+    pub layout: String,
+    /// A zone number, or a span `A-B`.
+    pub zone: String,
+    pub launch_if_closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,7 +86,9 @@ impl Settings {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         };
-        let settings: Self = serde_json::from_str(&text)
+        // Some editors, and PowerShell 5.1, start UTF-8 files with a byte order mark.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let settings: Self = serde_json::from_str(text)
             .map_err(|e| format!("{} is damaged: {e}", path.display()))?;
         settings
             .validate()
@@ -105,7 +133,34 @@ impl Settings {
                 *f = new_id.clone();
             }
         }
+        for e in self.presets.iter_mut().flat_map(|p| &mut p.entries) {
+            if e.layout == id {
+                e.layout = new_id.clone();
+            }
+        }
         Some(new_id)
+    }
+
+    pub fn preset(&self, name: &str) -> Option<&Preset> {
+        self.presets.iter().find(|p| p.name == name)
+    }
+
+    /// `name`, or `name 2`, `name 3`... so that no other preset has it.
+    pub fn free_preset_name(&self, name: &str, except: Option<usize>) -> String {
+        let taken = |n: &str| {
+            self.presets
+                .iter()
+                .enumerate()
+                .any(|(i, p)| Some(i) != except && p.name == n)
+        };
+        let base = name.trim();
+        let mut candidate = base.to_string();
+        let mut n = 2;
+        while taken(&candidate) {
+            candidate = format!("{base} {n}");
+            n += 1;
+        }
+        candidate
     }
 
     /// Deletes a custom layout and removes it from the favorites.
@@ -238,11 +293,19 @@ mod tests {
                 ..Default::default()
             },
         );
+        s.presets.push(Preset {
+            name: "Work".into(),
+            entries: vec![Entry {
+                layout: "mine".into(),
+                ..Default::default()
+            }],
+        });
         assert_eq!(
             s.rename_layout("mine", "Main and side"),
             Some("main-and-side".into())
         );
         assert_eq!(s.monitor("m").favorites, ["main-and-side", "rows-2"]);
+        assert_eq!(s.presets[0].entries[0].layout, "main-and-side");
         assert_eq!(
             s.rename_layout("main-and-side", "Main and side"),
             Some("main-and-side".into())
@@ -255,6 +318,25 @@ mod tests {
         s.delete_layout("main-and-side");
         assert!(s.layouts.is_empty());
         assert_eq!(s.monitor("m").favorites, ["rows-2"]);
+    }
+
+    #[test]
+    fn preset_names_stay_unique() {
+        let mut s = Settings::default();
+        assert_eq!(s.free_preset_name(" Work ", None), "Work");
+        for name in ["Work", "Work 2"] {
+            s.presets.push(Preset {
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        assert_eq!(s.free_preset_name("Work", None), "Work 3");
+        assert_eq!(
+            s.free_preset_name("Work", Some(0)),
+            "Work",
+            "renaming to its own name"
+        );
+        assert!(s.preset("Work 2").is_some() && s.preset("Play").is_none());
     }
 
     #[test]
@@ -287,6 +369,12 @@ mod tests {
         assert_eq!(loaded, s);
         assert_eq!(loaded.all_layouts().last().unwrap().id, "mine");
         assert!(loaded.layout("columns-2").is_some());
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_accepted() {
+        let path = temp_file("bom.json", "\u{feff}{\"layouts\": []}");
+        assert_eq!(Settings::load_from(&path), Ok(Settings::default()));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-//! The settings window: monitors and their snap bars, the layout library and editor, general options.
+//! The settings window: monitors and their snap bars, the layout library and editor, presets,
+//! general options.
 
 slint::include_modules!();
 
@@ -9,15 +10,20 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
+use crate::apps::{self, AppWindow};
 use crate::layout::{self, Dir, Divider, Layout};
 use crate::monitors::{self, Monitor};
-use crate::settings::{MonitorSettings, Settings};
+use crate::settings::{Entry, MonitorSettings, Preset, Settings};
 use crate::system;
 
 struct State {
@@ -31,6 +37,11 @@ struct State {
     // Updated in place, so the line being dragged is not recreated under the cursor.
     zones_model: Rc<VecModel<ZoneView>>,
     dividers_model: Rc<VecModel<DividerView>>,
+    preset: Option<usize>,
+    /// Open app windows, offered as apps to add to a preset.
+    open: Vec<AppWindow>,
+    // Updated in place, so a title being typed keeps its caret.
+    entries_model: Rc<VecModel<EntryView>>,
 }
 
 pub fn run() -> ExitCode {
@@ -67,6 +78,7 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
     let ui = SettingsWindow::new()?;
     let monitors = monitors::all();
     let state = Rc::new(RefCell::new(State {
+        preset: (!settings.presets.is_empty()).then_some(0),
         settings,
         monitor: monitors.iter().position(|m| m.primary).unwrap_or(0),
         monitors,
@@ -75,14 +87,18 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
         dividers: Vec::new(),
         zones_model: Rc::new(VecModel::default()),
         dividers_model: Rc::new(VecModel::default()),
+        open: apps::windows(),
+        entries_model: Rc::new(VecModel::default()),
     }));
     {
         let s = state.borrow();
         ui.set_editor_zones(ModelRc::from(s.zones_model.clone()));
         ui.set_editor_dividers(ModelRc::from(s.dividers_model.clone()));
+        ui.set_entries(ModelRc::from(s.entries_model.clone()));
     }
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     show_all(&ui, &mut state.borrow_mut());
+    show_preset_name(&ui, &state.borrow());
     show_general(&ui);
     wire(&ui, &state);
 
@@ -263,6 +279,212 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     on!(on_open_windows_settings, |_ui, _s| {
         system::open_multitasking_settings();
     });
+
+    on!(on_select_preset, |ui, s, i| {
+        s.preset = Some(i as usize);
+        show_presets(ui, s);
+        show_preset_name(ui, s);
+    });
+    on!(on_new_preset, |ui, s| {
+        let name = s.settings.free_preset_name("New preset", None);
+        s.settings.presets.push(Preset {
+            name,
+            entries: Vec::new(),
+        });
+        s.preset = Some(s.settings.presets.len() - 1);
+        save(ui, s);
+        show_presets(ui, s);
+        show_preset_name(ui, s);
+    });
+    on!(on_delete_preset, |ui, s| {
+        if let Some(i) = s.preset.filter(|&i| i < s.settings.presets.len()) {
+            s.settings.presets.remove(i);
+            let left = s.settings.presets.len();
+            s.preset = (left > 0).then(|| i.min(left - 1));
+        }
+        save(ui, s);
+        show_presets(ui, s);
+        show_preset_name(ui, s);
+    });
+    on!(on_rename_preset, |ui, s, name| {
+        let (Some(i), false) = (s.preset, name.trim().is_empty()) else {
+            return;
+        };
+        let name = s.settings.free_preset_name(&name, Some(i));
+        if let Some(p) = s.settings.presets.get_mut(i) {
+            p.name = name;
+        }
+        save(ui, s);
+        // Not the name field itself: the caret stays where the user is typing.
+        show_presets(ui, s);
+    });
+    on!(on_activate_preset, |_ui, s| {
+        // In its own process: launched apps can take seconds to appear.
+        if let (Some(p), Ok(exe)) = (s.current_preset(), std::env::current_exe()) {
+            let _ = std::process::Command::new(exe)
+                .args(["preset", &p.name])
+                .spawn();
+        }
+    });
+    on!(on_refresh_open_windows, |ui, s| {
+        s.open = apps::windows();
+        show_presets(ui, s);
+    });
+    on!(on_add_open_window, |ui, s, i| {
+        let Some(window) = s.open.get(i as usize).cloned() else {
+            return;
+        };
+        let handle = unsafe { MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST) };
+        let monitor = s
+            .monitors
+            .iter()
+            .find(|m| m.handle == handle)
+            .map(|m| m.id.clone());
+        s.add_entry(window.exe, window.launch, monitor);
+        save(ui, s);
+        show_entries(ui, s);
+    });
+    {
+        // The file dialog runs its own message loop: open it before taking the state.
+        let (weak, state) = (ui.as_weak(), state.clone());
+        ui.on_add_program(move || {
+            let Some(path) = pick_program() else { return };
+            with(&weak, &state, |ui, s| {
+                s.add_entry(apps::file_name(&path).to_lowercase(), path.clone(), None);
+                save(ui, s);
+                show_entries(ui, s);
+            });
+        });
+    }
+    on!(on_set_entry_title, |ui, s, i, title| {
+        if let Some(e) = s.entry_mut(i) {
+            e.title = title.to_string();
+        }
+        // No refresh: the field being typed in already shows it.
+        save(ui, s);
+    });
+    on!(on_set_entry_launch, |ui, s, i, on| {
+        if let Some(e) = s.entry_mut(i) {
+            e.launch_if_closed = on;
+        }
+        save(ui, s);
+        show_entries(ui, s);
+    });
+    on!(on_set_entry_monitor, |ui, s, i, m| {
+        let Some(id) = s.monitors.get(m as usize).map(|m| m.id.clone()) else {
+            return;
+        };
+        if let Some(e) = s.entry_mut(i) {
+            e.monitor = id;
+        }
+        save(ui, s);
+        show_entries(ui, s);
+    });
+    on!(on_set_entry_layout, |ui, s, i, l| {
+        let Some(id) = s
+            .settings
+            .all_layouts()
+            .get(l as usize)
+            .map(|l| l.id.clone())
+        else {
+            return;
+        };
+        if let Some(e) = s.entry_mut(i) {
+            e.layout = id;
+            e.zone = "1".into();
+        }
+        save(ui, s);
+        show_entries(ui, s);
+    });
+    on!(on_set_entry_zone, |ui, s, i, z, extend| {
+        if let Some(e) = s.entry_mut(i) {
+            e.zone = pick_zone(&e.zone, z as usize + 1, extend);
+        }
+        save(ui, s);
+        show_entries(ui, s);
+    });
+    on!(on_remove_entry, |ui, s, i| {
+        if let Some(p) = s.preset_mut()
+            && (i as usize) < p.entries.len()
+        {
+            p.entries.remove(i as usize);
+        }
+        save(ui, s);
+        show_entries(ui, s);
+    });
+}
+
+/// A click picks one zone; Shift+click extends from the first zone already picked.
+fn pick_zone(current: &str, clicked: usize, extend: bool) -> String {
+    let first = current
+        .split('-')
+        .next()
+        .and_then(|a| a.trim().parse::<usize>().ok());
+    match first {
+        Some(a) if extend && a != clicked => format!("{a}-{clicked}"),
+        _ => clicked.to_string(),
+    }
+}
+
+fn pick_program() -> Option<String> {
+    let filter: Vec<u16> = "Programs (*.exe)\0*.exe\0\0".encode_utf16().collect();
+    let mut file = [0u16; 1024];
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: unsafe { FindWindowW(PCWSTR::null(), w!("ShojiScreens Settings")) }
+            .unwrap_or_default(),
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut dialog) }.as_bool() {
+        return None;
+    }
+    let end = file.iter().position(|&c| c == 0).unwrap_or(file.len());
+    Some(String::from_utf16_lossy(&file[..end]))
+}
+
+impl State {
+    fn current_preset(&self) -> Option<&Preset> {
+        self.settings.presets.get(self.preset?)
+    }
+
+    fn preset_mut(&mut self) -> Option<&mut Preset> {
+        self.settings.presets.get_mut(self.preset?)
+    }
+
+    fn entry_mut(&mut self, i: i32) -> Option<&mut Entry> {
+        self.preset_mut()?.entries.get_mut(i as usize)
+    }
+
+    /// Adds an app on a monitor (the main one if none), in zone 1 of its first favorite layout.
+    fn add_entry(&mut self, app: String, launch: String, monitor: Option<String>) {
+        let Some(monitor) = monitor.or_else(|| {
+            self.monitors
+                .iter()
+                .find(|m| m.primary)
+                .map(|m| m.id.clone())
+        }) else {
+            return;
+        };
+        let layout = self
+            .settings
+            .favorites(&monitor)
+            .first()
+            .map_or_else(|| "columns-2".to_string(), |l| l.id.clone());
+        if let Some(p) = self.preset_mut() {
+            p.entries.push(Entry {
+                app,
+                launch,
+                monitor,
+                layout,
+                zone: "1".into(),
+                ..Default::default()
+            });
+        }
+    }
 }
 
 impl State {
@@ -327,6 +549,94 @@ fn save(ui: &SettingsWindow, s: &State) {
 fn show_all(ui: &SettingsWindow, s: &mut State) {
     show_monitors(ui, s);
     show_layouts(ui, s);
+    show_presets(ui, s);
+}
+
+fn show_presets(ui: &SettingsWindow, s: &State) {
+    let names: Vec<SharedString> = s
+        .settings
+        .presets
+        .iter()
+        .map(|p| p.name.clone().into())
+        .collect();
+    ui.set_presets(ModelRc::new(VecModel::from(names)));
+    ui.set_selected_preset(s.preset.map_or(-1, |p| p as i32));
+    let monitors: Vec<SharedString> = s
+        .monitors
+        .iter()
+        .map(|m| format!("{} · {}", m.number, m.name).into())
+        .collect();
+    ui.set_monitor_names(ModelRc::new(VecModel::from(monitors)));
+    let open: Vec<SharedString> = s
+        .open
+        .iter()
+        .map(|w| format!("{} — {}", w.exe, w.title).into())
+        .collect();
+    ui.set_open_windows(ModelRc::new(VecModel::from(open)));
+    show_entries(ui, s);
+}
+
+fn show_preset_name(ui: &SettingsWindow, s: &State) {
+    ui.set_preset_name(
+        s.current_preset()
+            .map(|p| p.name.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+}
+
+fn show_entries(_ui: &SettingsWindow, s: &State) {
+    let all = s.settings.all_layouts();
+    let rows = s
+        .current_preset()
+        .map(|p| p.entries.iter().map(|e| entry_view(e, s, &all)).collect())
+        .unwrap_or_default();
+    sync(&s.entries_model, rows);
+}
+
+fn entry_view(e: &Entry, s: &State, all: &[Layout]) -> EntryView {
+    let monitor = s.monitors.iter().position(|m| m.id == e.monitor);
+    let layout = all.iter().position(|l| l.id == e.layout);
+    let span = layout
+        .map(|l| all[l].zone_span(&e.zone))
+        .unwrap_or_default();
+    let zones: Vec<ZoneView> = layout
+        .map(|l| all[l].fractions().0)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+        .map(|(i, z)| ZoneView {
+            x: z.x as f32,
+            y: z.y as f32,
+            w: z.w as f32,
+            h: z.h as f32,
+            number: i as i32 + 1,
+            selected: span.contains(&i),
+        })
+        .collect();
+    let problem = if monitor.is_none() {
+        1
+    } else if layout.is_none() {
+        2
+    } else if span.is_empty() {
+        3
+    } else {
+        0
+    };
+    let ratio = monitor.map_or(16.0 / 9.0, |m| {
+        let w = s.monitors[m].work;
+        (w.right - w.left) as f32 / (w.bottom - w.top).max(1) as f32
+    });
+    EntryView {
+        app: e.app.clone().into(),
+        title: e.title.clone().into(),
+        monitor: monitor.map_or(-1, |m| m as i32),
+        layout: layout.map_or(-1, |l| l as i32),
+        zones: ModelRc::new(VecModel::from(zones)),
+        ratio,
+        launch: e.launch_if_closed,
+        problem,
+    }
 }
 
 fn show_monitors(ui: &SettingsWindow, s: &State) {
@@ -473,5 +783,19 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
         if model.row_data(i).as_ref() != Some(&row) {
             model.set_row_data(i, row);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick_zone;
+
+    #[test]
+    fn clicks_pick_a_zone_and_shift_clicks_a_span() {
+        assert_eq!(pick_zone("1", 3, false), "3");
+        assert_eq!(pick_zone("2", 4, true), "2-4");
+        assert_eq!(pick_zone("2-4", 1, true), "2-1");
+        assert_eq!(pick_zone("2", 2, true), "2");
+        assert_eq!(pick_zone("", 5, true), "5");
     }
 }

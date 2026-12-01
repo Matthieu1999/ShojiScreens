@@ -2,10 +2,12 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod apps;
 mod cli;
 mod layout;
 mod monitors;
 mod place;
+mod presets;
 mod settings;
 mod snapbar;
 mod system;
