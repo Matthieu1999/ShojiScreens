@@ -4,6 +4,7 @@
 mod app;
 mod apps;
 mod cli;
+mod i18n;
 mod layout;
 mod monitors;
 mod place;

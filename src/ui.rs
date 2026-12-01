@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{
@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::apps::{self, AppWindow};
+use crate::i18n::{self, tr};
 use crate::layout::{self, Dir, Divider, Layout};
 use crate::monitors::{self, Monitor};
 use crate::settings::{Entry, MonitorSettings, Preset, Settings};
@@ -44,11 +45,21 @@ struct State {
     entries_model: Rc<VecModel<EntryView>>,
 }
 
+/// The open settings window, found by its title in either interface language.
+pub fn find_window() -> Option<HWND> {
+    [
+        w!("ShojiScreens Settings"),
+        w!("Paramètres de ShojiScreens"),
+    ]
+    .into_iter()
+    .find_map(|title| unsafe { FindWindowW(PCWSTR::null(), title) }.ok())
+}
+
 pub fn run() -> ExitCode {
     unsafe {
         let _mutex = CreateMutexW(None, false, w!(r"Local\ShojiScreens.Settings"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            if let Ok(hwnd) = FindWindowW(PCWSTR::null(), w!("ShojiScreens Settings")) {
+            if let Some(hwnd) = find_window() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
             }
@@ -60,7 +71,8 @@ pub fn run() -> ExitCode {
         Ok(settings) => settings,
         Err(e) => {
             system::error_box(&format!(
-                "{e}\n\nFix or delete this file, then open the settings again."
+                "{e}\n\n{}",
+                tr("Fix or delete this file, then open the settings again.")
             ));
             return ExitCode::FAILURE;
         }
@@ -68,7 +80,7 @@ pub fn run() -> ExitCode {
     match open(settings) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            system::error_box(&format!("The settings window cannot open: {e}"));
+            system::error_box(&format!("{} {e}", tr("The settings window cannot open:")));
             ExitCode::FAILURE
         }
     }
@@ -76,6 +88,8 @@ pub fn run() -> ExitCode {
 
 fn open(settings: Settings) -> Result<(), slint::PlatformError> {
     let ui = SettingsWindow::new()?;
+    // After the window exists, as Slint requires; Windows display language, not its formats.
+    let _ = slint::select_bundled_translation(i18n::code());
     let monitors = monitors::all();
     let state = Rc::new(RefCell::new(State {
         preset: (!settings.presets.is_empty()).then_some(0),
@@ -242,7 +256,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_all(ui, s);
     });
     on!(on_new_grid, |ui, s, cols, rows| {
-        let name = format!("Grid {cols} × {rows}");
+        let name = format!("{} {cols} × {rows}", tr("Grid"));
         let id = s
             .settings
             .add_layout(Layout::grid("", &name, cols as usize, rows as usize));
@@ -252,7 +266,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_duplicate_layout, |ui, s| {
         let mut copy = s.selected();
-        copy.name = format!("{} copy", copy.name);
+        copy.name = format!("{} ({})", copy.name, tr("copy"));
         let id = s.settings.add_layout(copy);
         s.select(&id);
         save(ui, s);
@@ -286,7 +300,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_preset_name(ui, s);
     });
     on!(on_new_preset, |ui, s| {
-        let name = s.settings.free_preset_name("New preset", None);
+        let name = s.settings.free_preset_name(tr("New preset"), None);
         s.settings.presets.push(Preset {
             name,
             entries: Vec::new(),
@@ -431,8 +445,7 @@ fn pick_program() -> Option<String> {
     let mut file = [0u16; 1024];
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
-        hwndOwner: unsafe { FindWindowW(PCWSTR::null(), w!("ShojiScreens Settings")) }
-            .unwrap_or_default(),
+        hwndOwner: find_window().unwrap_or_default(),
         lpstrFilter: PCWSTR(filter.as_ptr()),
         lpstrFile: PWSTR(file.as_mut_ptr()),
         nMaxFile: file.len() as u32,

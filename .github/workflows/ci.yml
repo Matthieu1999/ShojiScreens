@@ -17,6 +17,21 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Build the installer
+        run: |
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc.FullName installer\shojiscreens.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # A build artifact for testing, not a release: publishing is a separate, manual step.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ShojiScreens-Setup
+          path: target/installer/*.exe
+          if-no-files-found: error
 
   gitleaks:
     runs-on: ubuntu-latest

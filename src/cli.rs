@@ -1,9 +1,15 @@
-//! Command line: `snap`, `preset`, `list` and `settings`.
+//! Command line: `snap`, `preset`, `list`, `settings` and `quit`.
 
 use std::process::ExitCode;
 
 use serde_json::json;
+use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
+use windows::core::{PCWSTR, w};
 
 use crate::monitors::{self, Monitor};
 use crate::place;
@@ -16,14 +22,16 @@ Usage:
   shojiscreens preset <name>
   shojiscreens list [--json]
   shojiscreens settings
+  shojiscreens quit
 
-snap       Moves a window to a zone of a layout, on the window's monitor or on monitor <n>.
+snap      Moves a window to a zone of a layout, on the window's monitor or on monitor <n>.
            <zone> is a zone number, or a span A-B covering zones A to B.
            The window is the foreground one, or with --app the most recently used window of
            that app (an executable name or path); --launch starts the app if it has none.
 preset     Places the apps of a preset, as set in the settings window.
 list       Lists the monitors with their numbers, the layouts with their ids, and the presets.
 settings   Opens the settings window.
+quit       Closes the background app and the settings window, and waits until they exit.
 
 Examples:
   shojiscreens snap wide-center 2
@@ -73,6 +81,10 @@ pub fn run(args: &[String]) -> ExitCode {
         ["list"] => list(false),
         ["list", "--json"] => list(true),
         ["settings"] => return crate::ui::run(),
+        ["quit"] => {
+            quit();
+            Ok(())
+        }
         _ => return usage(),
     };
     match result {
@@ -87,6 +99,24 @@ pub fn run(args: &[String]) -> ExitCode {
 fn usage() -> ExitCode {
     eprintln!("{USAGE}");
     ExitCode::from(2)
+}
+
+/// Asks the background app and the settings window to close, as their own Quit does, and
+/// waits up to 5 seconds for each. The installer uses it before replacing or removing files.
+fn quit() {
+    let background = unsafe { FindWindowW(w!("ShojiScreens.App"), PCWSTR::null()) }.ok();
+    for hwnd in [background, crate::ui::find_window()].into_iter().flatten() {
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid);
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            if let Ok(process) = process {
+                WaitForSingleObject(process, 5000);
+                let _ = CloseHandle(process);
+            }
+        }
+    }
 }
 
 fn snap(layout_id: &str, zone: &str, options: SnapOptions) -> Result<(), String> {

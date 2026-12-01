@@ -34,6 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::i18n::tr;
 use crate::monitors::{self, Monitor};
 use crate::place;
 use crate::settings::Settings;
@@ -140,9 +141,10 @@ fn start() -> windows::core::Result<HWINEVENTHOOK> {
             app.notify(
                 NIM_MODIFY,
                 Some((
-                    "Two snap bars",
-                    "The Windows snap bar is on and appears next to the ShojiScreens bar. \
-                     Click here to turn it off in Windows Settings.",
+                    tr("Two snap bars"),
+                    tr(
+                        "The Windows snap bar is on and appears next to the ShojiScreens bar. Click here to turn it off in Windows Settings.",
+                    ),
                 )),
             );
         }
@@ -171,7 +173,7 @@ impl App {
             ..Default::default()
         };
         let tip = if self.paused {
-            "ShojiScreens (paused)"
+            tr("ShojiScreens (paused)")
         } else {
             "ShojiScreens"
         };
@@ -373,7 +375,7 @@ fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
         } else {
             MF_STRING
         };
-        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, w!("Settings"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, &HSTRING::from(tr("Settings")));
         let _ = SetMenuDefaultItem(menu, ID_SETTINGS as u32, 0);
         if !presets.is_empty()
             && let Ok(sub) = CreatePopupMenu()
@@ -383,11 +385,16 @@ fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
                 let label = HSTRING::from(name.replace('&', "&&"));
                 let _ = AppendMenuW(sub, MF_STRING, ID_PRESET + i, &label);
             }
-            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Presets"));
+            let _ = AppendMenuW(
+                menu,
+                MF_POPUP,
+                sub.0 as usize,
+                &HSTRING::from(tr("Presets")),
+            );
         }
-        let _ = AppendMenuW(menu, pause, ID_PAUSE, w!("Pause"));
+        let _ = AppendMenuW(menu, pause, ID_PAUSE, &HSTRING::from(tr("Pause")));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, &HSTRING::from(tr("Quit")));
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         // Without this, the menu does not close when the user clicks elsewhere.

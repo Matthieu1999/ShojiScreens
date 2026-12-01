@@ -274,7 +274,11 @@ mod tests {
     #[test]
     fn ids_follow_names_and_stay_unique() {
         let mut s = Settings::default();
-        let a = s.add_layout(layout::builtins()[0].clone()); // named "2 columns"
+        let named = |name: &str| Layout {
+            name: name.into(),
+            ..layout::builtins()[0].clone()
+        };
+        let a = s.add_layout(named("2 columns"));
         assert_eq!(a, "2-columns");
         let mut grid = layout::Layout::grid("", "2 × 2 grid", 2, 2);
         assert_eq!(s.add_layout(grid.clone()), "2-2-grid");

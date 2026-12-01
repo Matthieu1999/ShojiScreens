@@ -4,6 +4,8 @@
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::RECT;
 
+use crate::i18n::tr;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub id: String,
@@ -403,7 +405,8 @@ pub fn snap(at: f64) -> f64 {
     at
 }
 
-/// The layouts every user has. They are read-only; a copy can be edited.
+/// The layouts every user has, named in the interface language. They are read-only; a copy can
+/// be edited. Their ids never change.
 pub fn builtins() -> Vec<Layout> {
     use Dir::*;
     let cols = |id: &str, name: &str, sizes: &[f64]| Layout {
@@ -418,24 +421,28 @@ pub fn builtins() -> Vec<Layout> {
         root: Split::even(Rows, &vec![1.0; n]),
     };
     vec![
-        cols("columns-2", "2 columns", &[1.0, 1.0]),
-        cols("two-thirds", "Two thirds, one third", &[2.0, 1.0]),
-        cols("columns-3", "3 columns", &[1.0, 1.0, 1.0]),
-        cols("wide-center", "3 columns, wide center", &[1.0, 2.0, 1.0]),
-        cols("columns-4", "4 columns", &[1.0, 1.0, 1.0, 1.0]),
+        cols("columns-2", tr("2 columns"), &[1.0, 1.0]),
+        cols("two-thirds", tr("Two thirds, one third"), &[2.0, 1.0]),
+        cols("columns-3", tr("3 columns"), &[1.0, 1.0, 1.0]),
+        cols(
+            "wide-center",
+            tr("3 columns, wide center"),
+            &[1.0, 2.0, 1.0],
+        ),
+        cols("columns-4", tr("4 columns"), &[1.0, 1.0, 1.0, 1.0]),
         Layout {
             id: "half-and-quarters".into(),
-            name: "Half and two quarters".into(),
+            name: tr("Half and two quarters").into(),
             root: Split {
                 dir: Columns,
                 parts: vec![Part::zone(1.0), Part::split(1.0, Rows, &[1.0, 1.0])],
             },
         },
-        grid("grid-2x2", "2 × 2 grid", 2, 2),
-        grid("grid-3x2", "3 × 2 grid", 3, 2),
-        grid("grid-4x2", "4 × 2 grid", 4, 2),
-        rows("rows-2", "2 rows", 2),
-        rows("rows-3", "3 rows", 3),
+        grid("grid-2x2", tr("2 × 2 grid"), 2, 2),
+        grid("grid-3x2", tr("3 × 2 grid"), 3, 2),
+        grid("grid-4x2", tr("4 × 2 grid"), 4, 2),
+        rows("rows-2", tr("2 rows"), 2),
+        rows("rows-3", tr("3 rows"), 3),
     ]
 }
 

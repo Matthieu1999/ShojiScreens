@@ -1,0 +1,166 @@
+# French translation of the ShojiScreens settings window.
+# The tray menu and the notification are translated in src/i18n.rs.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: fr\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "Monitors"
+msgstr "Écrans"
+
+msgid "Your monitors"
+msgstr "Vos écrans"
+
+msgid "Arranged as in Windows. Select one to set its snap bar."
+msgstr "Disposés comme dans Windows. Sélectionnez-en un pour régler sa barre d’ancrage."
+
+msgid "Monitor {}: {}"
+msgstr "Écran {} : {}"
+
+msgid "{} (main)"
+msgstr "{} (principal)"
+
+msgid "Snap bar on monitor {}"
+msgstr "Barre d’ancrage de l’écran {}"
+
+msgid "Drag a window to the top of this monitor to see these layouts, in this order. Drop it on a zone to place it there."
+msgstr "Faites glisser une fenêtre en haut de cet écran pour voir ces dispositions, dans cet ordre. Déposez-la sur une zone pour l’y placer."
+
+msgid "Move up"
+msgstr "Monter"
+
+msgid "Move down"
+msgstr "Descendre"
+
+msgid "Remove"
+msgstr "Retirer"
+
+msgid "Add to the snap bar"
+msgstr "Ajouter à la barre"
+
+msgid "Layouts"
+msgstr "Dispositions"
+
+msgid "Built-in"
+msgstr "Intégrée"
+
+msgid "New grid, then shape it in the editor:"
+msgstr "Nouvelle grille, à façonner ensuite dans l’éditeur :"
+
+msgid "Columns"
+msgstr "Colonnes"
+
+msgid "Rows"
+msgstr "Lignes"
+
+msgid "Create"
+msgstr "Créer"
+
+msgid "Layout name"
+msgstr "Nom de la disposition"
+
+msgid "Duplicate"
+msgstr "Dupliquer"
+
+msgid "Delete"
+msgstr "Supprimer"
+
+msgid "Built-in layouts cannot be changed. Duplicate this one to edit a copy."
+msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Dupliquez celle-ci pour en modifier une copie."
+
+msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}"
+msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement. Sélectionnez une zone pour la diviser ou la supprimer. Identifiant pour la ligne de commande : {}"
+
+msgid "Zone {}"
+msgstr "Zone {}"
+
+msgid "Line between columns"
+msgstr "Séparateur entre colonnes"
+
+msgid "Line between rows"
+msgstr "Séparateur entre lignes"
+
+msgid "Split into columns"
+msgstr "Diviser en colonnes"
+
+msgid "Split into rows"
+msgstr "Diviser en lignes"
+
+msgid "Remove zone"
+msgstr "Supprimer la zone"
+
+msgid "Presets"
+msgstr "Préréglages"
+
+msgid "New preset"
+msgstr "Nouveau préréglage"
+
+msgid "A preset puts your apps in their zones in one go. Create one to start."
+msgstr "Un préréglage place vos applications dans leurs zones en une seule fois. Créez-en un pour commencer."
+
+msgid "Preset name"
+msgstr "Nom du préréglage"
+
+msgid "Activate now"
+msgstr "Activer maintenant"
+
+msgid "Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\""
+msgstr "Les fenêtres ouvertes sont placées, la plus récemment utilisée d’abord. Les applications marquées « Lancer si fermée » sont démarrées, puis placées dès que leur fenêtre apparaît. Cliquez sur une zone pour la choisir ; Maj+clic pour en couvrir plusieurs. Ligne de commande : shojiscreens preset \"{}\""
+
+msgid "Window title contains (optional)"
+msgstr "Le titre de la fenêtre contient (facultatif)"
+
+msgid "Window title filter for {}"
+msgstr "Filtre de titre de fenêtre pour {}"
+
+msgid "Launch if not running"
+msgstr "Lancer si fermée"
+
+msgid "This monitor is not connected."
+msgstr "Cet écran n’est pas connecté."
+
+msgid "This layout no longer exists."
+msgstr "Cette disposition n’existe plus."
+
+msgid "Choose a zone."
+msgstr "Choisissez une zone."
+
+msgid "Add this app"
+msgstr "Ajouter cette application"
+
+msgid "Refresh"
+msgstr "Actualiser"
+
+msgid "Add a program…"
+msgstr "Ajouter un programme…"
+
+msgid "General"
+msgstr "Général"
+
+msgid "Startup"
+msgstr "Démarrage"
+
+msgid "Start ShojiScreens with Windows"
+msgstr "Démarrer ShojiScreens avec Windows"
+
+msgid "Windows snap bar"
+msgstr "Barre d’ancrage de Windows"
+
+msgid "The Windows snap bar is on. It appears over the ShojiScreens bar when you drag a window to the top of the screen. Turn off \"Show snap layouts when I drag a window to the top of my screen\"."
+msgstr "La barre d’ancrage de Windows est activée. Elle apparaît par-dessus celle de ShojiScreens quand vous faites glisser une fenêtre en haut de l’écran. Désactivez « Afficher les dispositions d’ancrage lorsque je fais glisser une fenêtre vers le haut de mon écran »."
+
+msgid "The Windows snap bar is off. Only the ShojiScreens bar appears."
+msgstr "La barre d’ancrage de Windows est désactivée. Seule la barre de ShojiScreens apparaît."
+
+msgid "Open Windows Settings"
+msgstr "Ouvrir les Paramètres Windows"
+
+msgid "About"
+msgstr "À propos"
+
+msgid "MIT License. Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."
+msgstr "Licence MIT. Les paramètres sont enregistrés dans %APPDATA%\\ShojiScreens\\settings.json."
+
+msgid "ShojiScreens Settings"
+msgstr "Paramètres de ShojiScreens"
