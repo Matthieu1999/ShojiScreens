@@ -1,4 +1,4 @@
-import { AboutSlint, Button, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, SpinBox, Switch, TabWidget, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, SpinBox, Switch, TabWidget, VerticalBox } from "std-widgets.slint";
 
 // Rectangles are fractions of the area they are drawn in.
 export struct Zone { x: float, y: float, w: float, h: float }
@@ -6,6 +6,45 @@ export struct ZoneView { x: float, y: float, w: float, h: float, number: int, se
 export struct DividerView { id: int, vertical: bool, at: float, start: float, end: float }
 export struct LayoutItem { id: string, name: string, builtin: bool, zones: [Zone] }
 export struct MonitorItem { name: string, number: int, primary: bool, x: float, y: float, w: float, h: float }
+// One app of a preset. `monitor` and `layout` index the combo box lists, -1 when missing.
+// `problem`: 0 none, 1 monitor not connected, 2 layout deleted, 3 no zone chosen.
+export struct EntryView { app: string, title: string, monitor: int, layout: int, zones: [ZoneView], ratio: float, launch: bool, problem: int }
+
+// A layout whose zones are clicked to choose where an app goes. Shift+click extends to a span.
+component ZonePicker inherits Rectangle {
+    in property <[ZoneView]> zones;
+    in property <float> ratio: 16 / 9;
+    callback picked(int, bool);
+    height: self.width / self.ratio;
+    border-radius: 4px;
+    background: Palette.alternate-background;
+    for z in root.zones: Rectangle {
+        x: z.x * root.width + 1.5px;
+        y: z.y * root.height + 1.5px;
+        width: max(0px, z.w * root.width - 3px);
+        height: max(0px, z.h * root.height - 3px);
+        border-radius: 3px;
+        background: z.selected ? Palette.accent-background : Palette.control-background;
+        border-width: 1px;
+        border-color: Palette.border;
+        accessible-role: button;
+        accessible-label: @tr("Zone {}", z.number);
+        accessible-action-default => { root.picked(z.number - 1, false); }
+        Text {
+            text: z.number;
+            font-size: 11px;
+            color: z.selected ? Palette.accent-foreground : Palette.foreground;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    root.picked(z.number - 1, e.modifiers.shift);
+                }
+            }
+        }
+    }
+}
 
 // A layout drawn small, as in the snap bar.
 component Thumb inherits Rectangle {
@@ -87,6 +126,28 @@ export component SettingsWindow inherits Window {
     in property <string> error;
     callback set-start-with-windows(bool);
     callback open-windows-settings();
+
+    // Presets
+    in property <[string]> presets;
+    in property <int> selected-preset: -1;
+    in-out property <string> preset-name;
+    in property <[EntryView]> entries;
+    in property <[string]> monitor-names;
+    in property <[string]> open-windows;
+    callback select-preset(int);
+    callback new-preset();
+    callback delete-preset();
+    callback rename-preset(string);
+    callback activate-preset();
+    callback add-open-window(int);
+    callback add-program();
+    callback refresh-open-windows();
+    callback set-entry-title(int, string);
+    callback set-entry-launch(int, bool);
+    callback set-entry-monitor(int, int);
+    callback set-entry-layout(int, int);
+    callback set-entry-zone(int, int, bool);
+    callback remove-entry(int);
 
     VerticalLayout {
         TabWidget {
@@ -393,6 +454,171 @@ export component SettingsWindow inherits Window {
                                 text: @tr("Remove zone");
                                 enabled: !root.layout-builtin && root.selected-zone >= 0 && root.editor-zones.length > 1;
                                 clicked => { root.remove-zone(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Tab {
+                title: @tr("Presets");
+                HorizontalBox {
+                    VerticalBox {
+                        width: 240px;
+                        ListView {
+                            vertical-stretch: 1;
+                            for p[i] in root.presets: Rectangle {
+                                height: 40px;
+                                border-radius: 6px;
+                                background: i == root.selected-preset ? Palette.selection-background : transparent;
+                                accessible-role: list-item;
+                                accessible-label: p;
+                                accessible-item-selected: i == root.selected-preset;
+                                accessible-action-default => { root.select-preset(i); }
+                                Text {
+                                    x: 12px;
+                                    text: p;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                TouchArea {
+                                    clicked => { root.select-preset(i); }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button {
+                                text: @tr("New preset");
+                                clicked => { root.new-preset(); }
+                            }
+                            Button {
+                                text: @tr("Delete");
+                                enabled: root.selected-preset >= 0;
+                                clicked => { root.delete-preset(); }
+                            }
+                        }
+                    }
+                    if root.selected-preset < 0: VerticalBox {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Hint {
+                            horizontal-alignment: center;
+                            text: @tr("A preset puts your apps in their zones in one go. Create one to start.");
+                        }
+                    }
+                    if root.selected-preset >= 0: VerticalBox {
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            LineEdit {
+                                text <=> root.preset-name;
+                                horizontal-stretch: 1;
+                                accessible-label: @tr("Preset name");
+                                edited(text) => { root.rename-preset(text); }
+                            }
+                            Button {
+                                text: @tr("Activate now");
+                                primary: true;
+                                enabled: root.entries.length > 0;
+                                clicked => { root.activate-preset(); }
+                            }
+                        }
+                        Hint { text: @tr("Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\"", root.preset-name); }
+                        ListView {
+                            vertical-stretch: 1;
+                            for e[i] in root.entries: Rectangle {
+                                height: 120px;
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: e.app;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                            min-width: 120px;
+                                        }
+                                        LineEdit {
+                                            text: e.title;
+                                            placeholder-text: @tr("Window title contains (optional)");
+                                            horizontal-stretch: 1;
+                                            accessible-label: @tr("Window title filter for {}", e.app);
+                                            edited(text) => { root.set-entry-title(i, text); }
+                                        }
+                                        CheckBox {
+                                            text: @tr("Launch if not running");
+                                            checked: e.launch;
+                                            toggled => { root.set-entry-launch(i, self.checked); }
+                                        }
+                                        Button {
+                                            text: @tr("Remove");
+                                            clicked => { root.remove-entry(i); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ComboBox {
+                                                model: root.monitor-names;
+                                                current-index: e.monitor;
+                                                width: 200px;
+                                                selected => { root.set-entry-monitor(i, self.current-index); }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            ComboBox {
+                                                model: root.layout-names;
+                                                current-index: e.layout;
+                                                width: 200px;
+                                                selected => { root.set-entry-layout(i, self.current-index); }
+                                            }
+                                        }
+                                        ZonePicker {
+                                            zones: e.zones;
+                                            ratio: e.ratio;
+                                            width: min(220px, 64px * e.ratio);
+                                            picked(z, extend) => { root.set-entry-zone(i, z, extend); }
+                                        }
+                                        Text {
+                                            text: e.problem == 1 ? @tr("This monitor is not connected.")
+                                                : e.problem == 2 ? @tr("This layout no longer exists.")
+                                                : e.problem == 3 ? @tr("Choose a zone.") : "";
+                                            color: #e8a33d;
+                                            vertical-alignment: center;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    y: parent.height - 1px;
+                                    height: 1px;
+                                    background: Palette.border;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            open := ComboBox {
+                                model: root.open-windows;
+                                horizontal-stretch: 1;
+                            }
+                            Button {
+                                text: @tr("Add this app");
+                                enabled: root.open-windows.length > 0;
+                                clicked => { root.add-open-window(open.current-index); }
+                            }
+                            Button {
+                                text: @tr("Refresh");
+                                clicked => { root.refresh-open-windows(); }
+                            }
+                            Button {
+                                text: @tr("Add a program…");
+                                clicked => { root.add-program(); }
                             }
                         }
                     }

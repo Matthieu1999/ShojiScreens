@@ -33,22 +33,41 @@ or launch `shojiscreens` again while it runs.
   - Lines stick to halves, thirds and quarters. Hold Alt while grabbing a line to place it freely.
   - Select a zone to split it into columns or rows, or to remove it.
   - Changes are saved as you make them.
+- **Presets**: see below.
 - **General**: start with Windows, the Windows snap bar status, and About.
 
 The settings window runs in its own process and uses no memory once closed.
 
+## Presets
+
+A preset puts several apps in their zones in one go. In the Presets tab:
+
+- add an app from the open windows, or any program with "Add a program…";
+- for each app, choose the monitor, the layout and the zone. Shift+click a second zone to cover
+  several;
+- optionally, give a few words of the window title to tell two windows of the same app apart;
+- tick "Launch if not running" to start the app when it is closed. Otherwise a closed app is skipped.
+
+Activate a preset with "Activate now", from the Presets item of the tray menu, or with
+`shojiscreens preset "<name>"`. Open windows are taken most recently used first, one per entry.
+Launched apps are placed as soon as their window appears, within 15 seconds.
+
 ## Command line
 
 ```
-shojiscreens snap <layout> <zone> [--monitor <n>]
+shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]
+shojiscreens preset <name>
 shojiscreens list [--json]
 shojiscreens settings
 ```
 
-`snap` moves the foreground window to a zone of a layout, on the window's monitor or on
-monitor `<n>`. Zones fill the work area: the monitor minus the taskbar.
+`snap` moves a window to a zone of a layout, on the window's monitor or on monitor `<n>`.
+Zones fill the work area: the monitor minus the taskbar. The window is the foreground one,
+or with `--app` the most recently used window of that app (an executable name such as
+`chrome.exe`, or a path). `--launch` starts the app if it has no window.
 
-- `<layout>`: a layout id. `list` shows the monitors with their numbers and the layouts with their ids.
+- `<layout>`: a layout id. `list` shows the monitors with their numbers, the layouts with their ids,
+  and the presets.
 - `<zone>`: a zone number, or a span `A-B` covering zones A to B. Zones are numbered part by part:
   columns left to right, and inside a column, top to bottom. A 2 × 2 grid is 1 top left,
   2 bottom left, 3 top right and 4 bottom right.
@@ -60,6 +79,11 @@ monitor `<n>`. Zones fill the work area: the monitor minus the taskbar.
 | `shojiscreens snap grid-2x2 2` | bottom-left quarter |
 | `shojiscreens snap grid-2x2 3-4` | right half |
 | `shojiscreens snap columns-4 2-3 --monitor 2` | center half of monitor 2 |
+| `shojiscreens snap wide-center 1 --app chrome.exe --launch` | Chrome in the left column, started if needed |
+| `shojiscreens preset "Morning"` | every app of the Morning preset in its zone |
+
+`preset` exits with an error listing what it could not place, for example an app whose monitor
+is not connected.
 
 ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:
 `shojiscreens list | Out-Host`.

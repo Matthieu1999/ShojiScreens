@@ -25,14 +25,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EVENT_SYSTEM_MOVESIZEEND,
     EVENT_SYSTEM_MOVESIZESTART, GUI_INMOVESIZE, GUITHREADINFO, GetCursorInfo, GetCursorPos,
     GetGUIThreadInfo, GetMessageW, GetWindowThreadProcessId, HICON, ICONINFO, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, KillTimer, LoadCursorW, MF_CHECKED, MF_SEPARATOR,
-    MF_STRING, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
+    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, KillTimer, LoadCursorW, MF_CHECKED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, SetTimer,
     TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
     WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::monitors::{self, Monitor};
 use crate::place;
@@ -44,6 +44,8 @@ const WM_TRAY: u32 = WM_APP + 1;
 const ID_PAUSE: usize = 1;
 const ID_QUIT: usize = 2;
 const ID_SETTINGS: usize = 3;
+/// Preset menu items: `ID_PRESET + index`.
+const ID_PRESET: usize = 100;
 const DRAG_TIMER: usize = 1;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -298,7 +300,7 @@ unsafe extern "system" fn app_proc(
                 WM_LBUTTONUP => open_settings(),
                 WM_RBUTTONUP => {
                     if let Some(paused) = with_app(|app| app.paused) {
-                        show_menu(hwnd, paused);
+                        show_menu(hwnd, paused, &preset_names());
                     }
                 }
                 NIN_BALLOONUSERCLICK => system::open_multitasking_settings(),
@@ -314,6 +316,11 @@ unsafe extern "system" fn app_proc(
                 }
                 ID_QUIT => {
                     let _ = DestroyWindow(hwnd);
+                }
+                id if id >= ID_PRESET => {
+                    if let Some(name) = preset_names().get(id - ID_PRESET) {
+                        spawn_self(&["preset", name]);
+                    }
                 }
                 _ => {}
             },
@@ -341,12 +348,24 @@ unsafe extern "system" fn app_proc(
 
 /// In its own process, so the settings window costs nothing once closed.
 fn open_settings() {
+    spawn_self(&["settings"]);
+}
+
+/// Runs this executable with `args` in its own process. A preset that launches apps waits
+/// up to 15 seconds, which the background app must not.
+fn spawn_self(args: &[&str]) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("settings").spawn();
+        let _ = std::process::Command::new(exe).args(args).spawn();
     }
 }
 
-fn show_menu(hwnd: HWND, paused: bool) {
+fn preset_names() -> Vec<String> {
+    Settings::load()
+        .map(|s| s.presets.into_iter().map(|p| p.name).collect())
+        .unwrap_or_default()
+}
+
+fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let pause = if paused {
@@ -356,6 +375,16 @@ fn show_menu(hwnd: HWND, paused: bool) {
         };
         let _ = AppendMenuW(menu, MF_STRING, ID_SETTINGS, w!("Settings"));
         let _ = SetMenuDefaultItem(menu, ID_SETTINGS as u32, 0);
+        if !presets.is_empty()
+            && let Ok(sub) = CreatePopupMenu()
+        {
+            for (i, name) in presets.iter().enumerate() {
+                // A single & would underline the next letter.
+                let label = HSTRING::from(name.replace('&', "&&"));
+                let _ = AppendMenuW(sub, MF_STRING, ID_PRESET + i, &label);
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Presets"));
+        }
         let _ = AppendMenuW(menu, pause, ID_PAUSE, w!("Pause"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));

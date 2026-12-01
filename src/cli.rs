@@ -1,4 +1,4 @@
-//! Command line: `snap` and `list`.
+//! Command line: `snap`, `preset`, `list` and `settings`.
 
 use std::process::ExitCode;
 
@@ -7,35 +7,73 @@ use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow}
 
 use crate::monitors::{self, Monitor};
 use crate::place;
+use crate::presets;
 use crate::settings::Settings;
 
 pub const USAGE: &str = "\
 Usage:
-  shojiscreens snap <layout> <zone> [--monitor <n>]
+  shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]
+  shojiscreens preset <name>
   shojiscreens list [--json]
   shojiscreens settings
 
-snap       Moves the foreground window to a zone of a layout, on its own monitor or on monitor <n>.
+snap       Moves a window to a zone of a layout, on the window's monitor or on monitor <n>.
            <zone> is a zone number, or a span A-B covering zones A to B.
-list       Lists the monitors with their numbers, and the layouts with their ids.
+           The window is the foreground one, or with --app the most recently used window of
+           that app (an executable name or path); --launch starts the app if it has none.
+preset     Places the apps of a preset, as set in the settings window.
+list       Lists the monitors with their numbers, the layouts with their ids, and the presets.
 settings   Opens the settings window.
 
 Examples:
   shojiscreens snap wide-center 2
-  shojiscreens snap grid-2x2 3-4 --monitor 2";
+  shojiscreens snap grid-2x2 3-4 --monitor 2
+  shojiscreens snap wide-center 1 --app chrome.exe --launch
+  shojiscreens preset \"Morning\"";
+
+#[derive(Debug, Default, PartialEq)]
+struct SnapOptions<'a> {
+    monitor: Option<&'a str>,
+    app: Option<&'a str>,
+    launch: bool,
+}
+
+impl<'a> SnapOptions<'a> {
+    fn parse(mut rest: &[&'a str]) -> Option<Self> {
+        let mut o = SnapOptions::default();
+        loop {
+            rest = match rest {
+                [] => return (!o.launch || o.app.is_some()).then_some(o),
+                ["--monitor", n, more @ ..] if o.monitor.is_none() => {
+                    o.monitor = Some(n);
+                    more
+                }
+                ["--app", a, more @ ..] if o.app.is_none() => {
+                    o.app = Some(a);
+                    more
+                }
+                ["--launch", more @ ..] if !o.launch => {
+                    o.launch = true;
+                    more
+                }
+                _ => return None,
+            }
+        }
+    }
+}
 
 pub fn run(args: &[String]) -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
-        ["snap", layout, zone] => snap(layout, zone, None),
-        ["snap", layout, zone, "--monitor", n] => snap(layout, zone, Some(n)),
+        ["snap", layout, zone, rest @ ..] => match SnapOptions::parse(rest) {
+            Some(options) => snap(layout, zone, options),
+            None => return usage(),
+        },
+        ["preset", name] => preset(name),
         ["list"] => list(false),
         ["list", "--json"] => list(true),
         ["settings"] => return crate::ui::run(),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
+        _ => return usage(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -46,18 +84,46 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn snap(layout_id: &str, zone: &str, monitor: Option<&str>) -> Result<(), String> {
+fn usage() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn snap(layout_id: &str, zone: &str, options: SnapOptions) -> Result<(), String> {
     let settings = Settings::load()?;
     let layout = settings.layout(layout_id).ok_or_else(|| {
         format!("unknown layout '{layout_id}': `shojiscreens list` shows the layouts")
     })?;
-    let hwnd = place::foreground()?;
-    let monitor = match monitor {
+    // Checked before anything is launched or moved.
+    layout.zone_rect(zone, Default::default())?;
+    let (hwnd, launched) = match options.app {
+        Some(app) => presets::app_window(app, options.launch)?,
+        None => (place::foreground()?, false),
+    };
+    let monitor = match options.monitor {
         Some(n) => by_number(n)?,
         None => monitors::by_handle(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
-            .ok_or("cannot find the monitor of the foreground window")?,
+            .ok_or("cannot find the monitor of the window")?,
     };
-    place::place(hwnd, layout.zone_rect(zone, monitor.work)?)
+    let rect = layout.zone_rect(zone, monitor.work)?;
+    place::place(hwnd, rect)?;
+    if launched {
+        presets::settle(&[(hwnd, rect)]);
+    }
+    Ok(())
+}
+
+fn preset(name: &str) -> Result<(), String> {
+    let settings = Settings::load()?;
+    let preset = settings
+        .preset(name)
+        .ok_or_else(|| format!("unknown preset '{name}': `shojiscreens list` shows the presets"))?;
+    let problems = presets::activate(preset, &settings);
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
 }
 
 fn by_number(n: &str) -> Result<Monitor, String> {
@@ -102,7 +168,8 @@ fn list(as_json: bool) -> Result<(), String> {
                 })
             })
             .collect();
-        let out = json!({ "monitors": monitors, "layouts": layouts });
+        let presets: Vec<_> = settings.presets.iter().map(|p| &p.name).collect();
+        let out = json!({ "monitors": monitors, "layouts": layouts, "presets": presets });
         println!(
             "{}",
             serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
@@ -127,5 +194,41 @@ fn list(as_json: bool) -> Result<(), String> {
     for l in &layouts {
         println!("  {:<20} {:<26} {} zones", l.id, l.name, l.zone_count());
     }
+    if !settings.presets.is_empty() {
+        println!("\nPresets");
+        for p in &settings.presets {
+            println!("  {:<26} {} apps", p.name, p.entries.len());
+        }
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snap_options_in_any_order_once_each() {
+        assert_eq!(SnapOptions::parse(&[]), Some(SnapOptions::default()));
+        let all = SnapOptions::parse(&["--launch", "--app", "code.exe", "--monitor", "2"]).unwrap();
+        assert_eq!(
+            all,
+            SnapOptions {
+                monitor: Some("2"),
+                app: Some("code.exe"),
+                launch: true
+            }
+        );
+        assert_eq!(
+            SnapOptions::parse(&["--launch"]),
+            None,
+            "--launch needs --app"
+        );
+        assert_eq!(SnapOptions::parse(&["--monitor"]), None);
+        assert_eq!(
+            SnapOptions::parse(&["--monitor", "1", "--monitor", "2"]),
+            None
+        );
+        assert_eq!(SnapOptions::parse(&["--force"]), None);
+    }
 }

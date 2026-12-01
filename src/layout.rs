@@ -90,6 +90,30 @@ impl Layout {
         })
     }
 
+    /// The zones (0-based) inside the area of a zone or span, for showing it; empty if invalid.
+    pub fn zone_span(&self, zone: &str) -> Vec<usize> {
+        let area = RECT {
+            left: 0,
+            top: 0,
+            right: 100_000,
+            bottom: 100_000,
+        };
+        let Ok(span) = self.zone_rect(zone, area) else {
+            return Vec::new();
+        };
+        self.zones(area)
+            .iter()
+            .enumerate()
+            .filter(|(_, z)| {
+                z.left >= span.left
+                    && z.top >= span.top
+                    && z.right <= span.right
+                    && z.bottom <= span.bottom
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// Checks a layout read from the settings file.
     pub fn validate(&self) -> Result<(), String> {
         fn check(split: &Split) -> bool {
@@ -515,6 +539,15 @@ mod tests {
         assert_eq!(z[1].right, z[2].left);
         assert_eq!(z[2].right, -919);
         assert!(z.iter().all(|r| r.top == 48 && r.bottom == 1080));
+    }
+
+    #[test]
+    fn spans_list_the_zones_they_cover() {
+        let grid = builtin("grid-2x2");
+        assert_eq!(grid.zone_span("3"), [2]);
+        assert_eq!(grid.zone_span("1-4"), [0, 1, 2, 3]);
+        assert_eq!(grid.zone_span("3-4"), [2, 3]);
+        assert!(grid.zone_span("9").is_empty());
     }
 
     #[test]
