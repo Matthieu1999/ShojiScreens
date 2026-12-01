@@ -1,14 +1,29 @@
-# ShojiScreens
+# <img src="assets/shojiscreens.png" alt="" width="40"> ShojiScreens
 
 Lightweight native window zones for Windows, with Stream Deck support.
 
 Windows 11 Snap layouts are fixed: halves, thirds, quarters. ShojiScreens lets you split
 any monitor into the grid you want and place windows in it. It is a single small
-executable with no runtime to install.
+executable with no runtime to install. Its interface is in English or French, following the
+Windows display language.
+
+## Install
+
+Run `ShojiScreens-Setup-<version>.exe`. Until the first release, it is the `ShojiScreens-Setup`
+artifact of a [CI run](https://github.com/Matthieu1999/ShojiScreens/actions). The installer:
+
+- installs ShojiScreens for your account only, without administrator rights;
+- adds it to the Start menu, so Windows search finds it;
+- offers to start it with Windows (ticked by default), then starts it.
+
+Installing a newer version closes the running one first. To uninstall, open Settings > Apps.
+Your settings file stays, in case you install it again.
 
 ## Snap bar
 
-Run `shojiscreens` without arguments. It stays in the notification area and uses almost no memory.
+ShojiScreens stays in the notification area and uses almost no memory.
+
+![The snap bar, showing four layouts with the center zone of the second one highlighted](docs/images/snap-bar.png)
 
 1. Drag a window by its title bar to the top of a monitor. The snap bar shows that monitor's favorite layouts.
 2. Hover a zone. It lights up, and a preview shows where the window will go.
@@ -23,7 +38,9 @@ Turn it off in Settings > System > Multitasking > Snap windows:
 ## Settings
 
 There are three ways to open the settings: click the tray icon, run `shojiscreens settings`,
-or launch `shojiscreens` again while it runs.
+or launch ShojiScreens again from the Start menu while it runs.
+
+![The Layouts tab: the layout list, and the editor showing a custom layout with four zones](docs/images/layout-editor.png)
 
 - **Monitors**: your monitors as Windows arranges them. For each one, turn its snap bar on or off,
   and choose its favorite layouts and their order.
@@ -59,7 +76,10 @@ shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]
 shojiscreens preset <name>
 shojiscreens list [--json]
 shojiscreens settings
+shojiscreens quit
 ```
+
+`quit` closes the background app and the settings window, and waits until they exit.
 
 `snap` moves a window to a zone of a layout, on the window's monitor or on monitor `<n>`.
 Zones fill the work area: the monitor minus the taskbar. The window is the foreground one,
@@ -124,17 +144,27 @@ A monitor without settings shows `columns-2`, `wide-center`, `columns-4` and `gr
 
 ## Roadmap
 
-Snap bar, layout editor, presets, then Stream Deck: see [docs/ROADMAP.md](docs/ROADMAP.md).
+The 1.0 release, then a Stream Deck plugin: see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Development
 
-Requires [Rust](https://rustup.rs) (MSVC toolchain) and [gitleaks](https://github.com/gitleaks/gitleaks).
+Requires [Rust](https://rustup.rs) (MSVC toolchain), [gitleaks](https://github.com/gitleaks/gitleaks),
+and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
 
 ```
 cargo build --release
+iscc installer\shojiscreens.iss
 ```
 
-The executable is `target/release/shojiscreens.exe`.
+The executable is `target\release\shojiscreens.exe`, and the installer is in `target\installer`.
+CI builds both for every pull request.
+
+- **Icon:** `assets\make-icon.ps1` draws it at every size and writes `assets\shojiscreens.ico`
+  and `.png`.
+- **Translations:**
+  - The French strings of the settings window are in `translations\fr\LC_MESSAGES\shojiscreens.po`.
+  - The tray menu's strings are in `src\i18n.rs`.
+  - `SHOJISCREENS_LANGUAGE=fr` or `en` overrides the Windows display language.
 
 Enable the git hooks once per clone:
 

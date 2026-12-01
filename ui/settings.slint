@@ -77,8 +77,9 @@ component Title inherits Text {
 }
 
 export component SettingsWindow inherits Window {
-    // Untranslated: the app finds an open settings window by this title.
-    title: "ShojiScreens Settings";
+    // The app finds an open settings window by this title, in either language: see ui.rs.
+    title: @tr("ShojiScreens Settings");
+    icon: @image-url("../assets/shojiscreens.png");
     preferred-width: 1000px;
     preferred-height: 680px;
     min-width: 780px;

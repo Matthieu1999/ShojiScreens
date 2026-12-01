@@ -36,6 +36,8 @@ These words are used in the interface, the documentation and the code.
 | Our snap bar replaces the Windows one | Windows has no documented setting for its bar. We never change Windows settings ourselves: a button opens the right Windows Settings page so the user can turn the Windows bar off. |
 | Presets: "Launch if not running" per app | One checkbox covers both "place open windows" and "open and place". |
 | Settings in `%APPDATA%\ShojiScreens\settings.json` | Shared by the background app, the settings window and the command line. Easy to back up. |
+| A per-user installer built with [Inno Setup](https://jrsoftware.org/isinfo.php) | No administrator rights needed. It gives a Start menu entry, which is how Windows search finds apps, and an uninstaller in Settings > Apps. |
+| Publishing a release is its own milestone | The owner decides when a version goes public, and it can be done by hand. |
 | Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
 
 ## Built-in layouts
@@ -60,14 +62,14 @@ Each milestone ends with something usable, and each item is one pull request or 
 - `snap <grid> <zone>` on the foreground window, accurate to the pixel at any display scale.
 - Repository rules: hooks, CI, gitleaks.
 
-### M1: Layout engine and monitors
+### M1: Layout engine and monitors (done)
 
 - Split-tree layouts, the built-in layouts, and the settings file.
 - Monitor detection with stable identity. A disconnected monitor keeps its settings for when it returns.
 - Command line: `snap <layout> <zone> [--monitor <n>]`, where `<zone>` can be a span `A-B`.
   `list` prints the monitors and layouts, as text or `--json`.
 
-### M2: Background app and snap bar
+### M2: Background app and snap bar (done)
 
 - Tray icon with Settings, Presets, Pause and Quit. Single instance. Optional start with Windows.
 - While a window is dragged to the top of a monitor, the snap bar shows that monitor's favorite layouts.
@@ -76,7 +78,7 @@ Each milestone ends with something usable, and each item is one pull request or 
 - When the Windows bar is still on, a notice explains the conflict and opens
   Settings > System > Multitasking.
 
-### M3: Settings window
+### M3: Settings window (done)
 
 - **Monitors**: the monitors drawn as Windows arranges them. Selecting one sets its favorite layouts
   (add, remove, reorder) and turns its snap bar on or off.
@@ -87,7 +89,7 @@ Each milestone ends with something usable, and each item is one pull request or 
 - **General**: start with Windows, the Windows snap bar notice, About (version, license, Slint attribution).
 - Every interface string is translatable from the start.
 
-### M4: Presets
+### M4: Presets (done)
 
 - A preset is a name and a list of entries. An entry is an app, chosen from open windows or from
   an `.exe` (Microsoft Store apps included), with an optional window title filter, plus a monitor,
@@ -100,14 +102,29 @@ Each milestone ends with something usable, and each item is one pull request or 
 - `snap` also accepts `--app <exe>` and `--launch`, to target a specific app like the
   Elgato Window Mover actions do.
 
-### M5: Release 1.0
+### M5: Installer and finish
 
-- CI builds a portable zip and attaches it to a GitHub Release for every version tag.
-- French translation.
-- README with screenshots and short animations.
-- Decide on code signing. Unsigned executables trigger a SmartScreen warning, and signing has a yearly cost.
+- **Installer**:
+  - installs for the current user in `%LOCALAPPDATA%\Programs\ShojiScreens`, without administrator rights;
+  - adds a Start menu entry, so Windows search finds ShojiScreens, and an uninstaller in Settings > Apps;
+  - offers "Start ShojiScreens with Windows", ticked by default. It is the same setting as the switch in
+    the settings window;
+  - starts ShojiScreens at the end;
+  - an update closes the running app first;
+  - uninstalling closes the app and removes the startup entry, and keeps the user's settings file.
+- An application icon, and the app's name and version in the executable.
+- French translation of the whole interface, tray menu and notification included, chosen from the
+  Windows display language.
+- CI builds the installer for every pull request, as a downloadable build artifact. Nothing is published.
+- README with screenshots of the layout editor and the snap bar.
 
-### M6: Stream Deck (version 2)
+### M6: Release 1.0
+
+- Decide on code signing. Unsigned installers trigger a SmartScreen warning, and signing has a yearly cost.
+- Set the version to 1.0.0, tag it, and publish a GitHub Release with the installer and release notes.
+  The owner does this by hand or with a workflow started from a tag.
+
+### M7: Stream Deck (version 2)
 
 - Elgato plugin with two actions: "Snap to zone" (foreground window or a chosen app,
   optionally launched) and "Activate preset". Its settings list monitors, layouts and presets
