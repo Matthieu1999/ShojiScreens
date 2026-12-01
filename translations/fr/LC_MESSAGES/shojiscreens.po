@@ -156,17 +156,8 @@ msgstr "Barre d’ancrage de Windows"
 msgid "About"
 msgstr "À propos"
 
-msgid "MIT License. Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."
-msgstr "Licence MIT. Les paramètres sont enregistrés dans %APPDATA%\\ShojiScreens\\settings.json."
-
 msgid "ShojiScreens Settings"
 msgstr "Paramètres de ShojiScreens"
-
-msgid "Show snap layouts when I drag a window to the top of my screen"
-msgstr "Afficher les dispositions d’ancrage lorsque je fais glisser une fenêtre vers le haut de mon écran"
-
-msgid "This Windows setting draws the Windows snap bar at the same place as the ShojiScreens bar, over it. Keep it off to use ShojiScreens."
-msgstr "Ce réglage de Windows affiche la barre d’ancrage de Windows au même endroit que celle de ShojiScreens, par-dessus. Laissez-le désactivé pour utiliser ShojiScreens."
 
 msgid "Windows applies this change when Explorer restarts. The taskbar disappears for a moment, and File Explorer windows close."
 msgstr "Windows applique ce changement au redémarrage de l’Explorateur. La barre des tâches disparaît un instant et les fenêtres de l’Explorateur de fichiers se ferment."
@@ -183,44 +174,23 @@ msgstr "Aide"
 msgid "Place a window"
 msgstr "Placer une fenêtre"
 
-msgid "Drag a window by its title bar to the top of a monitor. The snap bar appears with your layouts. Hover a zone: it lights up, and a preview shows where the window will go. Release the mouse to place the window there. To cancel, move away from the bar or press Escape."
-msgstr "Faites glisser une fenêtre par sa barre de titre en haut d’un écran. La barre d’ancrage apparaît avec vos dispositions. Survolez une zone : elle s’allume, et un aperçu montre où ira la fenêtre. Relâchez la souris pour l’y placer. Pour annuler, éloignez-vous de la barre ou appuyez sur Échap."
-
 msgid "Choose the layouts of the snap bar"
 msgstr "Choisir les dispositions de la barre"
-
-msgid "In Monitors, add, remove and reorder the layouts of the snap bar. All monitors share them; tick \"Use its own layouts on this monitor\" to give a monitor a list of its own. You can also turn the snap bar off on a monitor."
-msgstr "Dans Écrans, ajoutez, retirez et réordonnez les dispositions de la barre d’ancrage. Tous les écrans les partagent ; cochez « Utiliser des dispositions propres à cet écran » pour donner à un écran sa propre liste. Vous pouvez aussi désactiver la barre sur un écran."
 
 msgid "Create your own layouts"
 msgstr "Créer vos propres dispositions"
 
-msgid "In Layouts, create a grid or duplicate a layout, then shape it in the editor. Drag a line to resize the zones next to it: lines stick to halves, thirds and quarters, and holding Alt while you grab one places it freely. Select a zone to split it into columns or rows, or to remove it. Built-in layouts cannot be changed. Every change is saved at once."
-msgstr "Dans Dispositions, créez une grille ou dupliquez une disposition, puis façonnez-la dans l’éditeur. Faites glisser une ligne pour redimensionner les zones voisines : les lignes s’aimantent aux moitiés, tiers et quarts, et maintenir Alt en saisissant une ligne la place librement. Sélectionnez une zone pour la diviser en colonnes ou en lignes, ou pour la supprimer. Les dispositions intégrées ne peuvent pas être modifiées. Chaque changement est enregistré aussitôt."
-
 msgid "Place several apps at once"
 msgstr "Placer plusieurs applications d’un coup"
-
-msgid "In Presets, list apps with their monitor, layout and zone, then activate the preset from this window or from the tray icon menu. Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started first."
-msgstr "Dans Préréglages, listez des applications avec leur écran, leur disposition et leur zone, puis activez le préréglage depuis cette fenêtre ou depuis le menu de l’icône. Les fenêtres ouvertes sont placées, la plus récemment utilisée d’abord. Les applications marquées « Lancer si fermée » sont d’abord démarrées."
 
 msgid "The tray icon"
 msgstr "L’icône de la zone de notification"
 
-msgid "ShojiScreens runs in the notification area, next to the clock. Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it."
-msgstr "ShojiScreens tourne dans la zone de notification, près de l’horloge. Cliquez sur son icône pour ouvrir ces paramètres. Un clic droit permet d’activer un préréglage, de suspendre ShojiScreens ou de le quitter."
-
 msgid "Command line, Stream Deck and shortcuts"
 msgstr "Ligne de commande, Stream Deck et raccourcis"
 
-msgid "Any tool that starts a program can place windows: shojiscreens snap <layout> <zone> places the window in front, with --monitor <n> for another monitor and --app <exe> --launch for a given app. shojiscreens preset <name> activates a preset, and shojiscreens list shows the layout ids and the monitor numbers."
-msgstr "Tout outil capable de lancer un programme peut placer des fenêtres : shojiscreens snap <disposition> <zone> place la fenêtre au premier plan, avec --monitor <n> pour un autre écran et --app <exe> --launch pour une application donnée. shojiscreens preset <nom> active un préréglage, et shojiscreens list affiche les identifiants des dispositions et les numéros des écrans."
-
 msgid "Good to know"
 msgstr "Bon à savoir"
-
-msgid "Windows draws its own snap bar at the same place: turn it off in General. Windows of apps running as administrator cannot be moved. Your settings are stored in %APPDATA%\\ShojiScreens\\settings.json."
-msgstr "Windows affiche sa propre barre d’ancrage au même endroit : désactivez-la dans Général. Les fenêtres des applications lancées en administrateur ne peuvent pas être déplacées. Vos paramètres sont enregistrés dans %APPDATA%\\ShojiScreens\\settings.json."
 
 msgid "Updates"
 msgstr "Mises à jour"
@@ -260,3 +230,84 @@ msgstr "Télécharger et installer la version {}"
 
 msgid "What's new"
 msgstr "Nouveautés"
+
+msgid "A monitor's snap bar can also be turned off."
+msgstr "La barre d’un écran peut aussi être désactivée."
+
+msgid "Activate a preset here or from the tray icon menu. Open windows are placed, the most recently used first."
+msgstr "Activez un préréglage ici ou depuis le menu de l’icône. Les fenêtres ouvertes sont placées, la plus récemment utilisée d’abord."
+
+msgid "Activates a preset."
+msgstr "Active un préréglage."
+
+msgid "All monitors share them. Tick \"Use its own layouts on this monitor\" to give one a list of its own."
+msgstr "Tous les écrans les partagent. Cochez « Utiliser des dispositions propres à cet écran » pour donner à un écran sa propre liste."
+
+msgid "Any tool that starts a program can place windows with these commands."
+msgstr "Tout outil capable de lancer un programme peut placer des fenêtres avec ces commandes."
+
+msgid "Apps marked \"Launch if not running\" are started first."
+msgstr "Les applications marquées « Lancer si fermée » sont d’abord démarrées."
+
+msgid "Built-in layouts cannot be changed. Every change is saved at once."
+msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Chaque changement est enregistré aussitôt."
+
+msgid "Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it."
+msgstr "Cliquez sur son icône pour ouvrir ces paramètres. Un clic droit permet d’activer un préréglage, de suspendre ShojiScreens ou de le quitter."
+
+msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab one to place it freely."
+msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement."
+
+msgid "Drag a window by its title bar to the top of a monitor: the snap bar appears."
+msgstr "Faites glisser une fenêtre par sa barre de titre en haut d’un écran : la barre d’ancrage apparaît."
+
+msgid "Hover a zone: it lights up, and a preview shows where the window will go."
+msgstr "Survolez une zone : elle s’allume, et un aperçu montre où ira la fenêtre."
+
+msgid "In Layouts, create a grid or duplicate a layout, then shape it in the editor."
+msgstr "Dans Dispositions, créez une grille ou dupliquez une disposition, puis façonnez-la dans l’éditeur."
+
+msgid "In Monitors, add, remove and reorder the layouts of the snap bar."
+msgstr "Dans Écrans, ajoutez, retirez et réordonnez les dispositions de la barre d’ancrage."
+
+msgid "In Presets, list apps with their monitor, layout and zone."
+msgstr "Dans Préréglages, listez des applications avec leur écran, leur disposition et leur zone."
+
+msgid "Installed version: {}"
+msgstr "Version installée : {}"
+
+msgid "Places the window in front, or the app given with --app, in a zone."
+msgstr "Place la fenêtre au premier plan, ou l’application donnée avec --app, dans une zone."
+
+msgid "Release the mouse to place the window there. Move away from the bar or press Escape to cancel."
+msgstr "Relâchez la souris pour y placer la fenêtre. Éloignez-vous de la barre ou appuyez sur Échap pour annuler."
+
+msgid "Select a zone to split it into columns or rows, or to remove it."
+msgstr "Sélectionnez une zone pour la diviser en colonnes ou en lignes, ou pour la supprimer."
+
+msgid "Settings are stored in %APPDATA%\\ShojiScreens\\settings.json."
+msgstr "Les paramètres sont enregistrés dans %APPDATA%\\ShojiScreens\\settings.json."
+
+msgid "ShojiScreens runs in the notification area, next to the clock."
+msgstr "ShojiScreens tourne dans la zone de notification, près de l’horloge."
+
+msgid "Show the Windows snap bar"
+msgstr "Afficher la barre d’ancrage de Windows"
+
+msgid "Shows the layout ids, the monitor numbers and the presets."
+msgstr "Affiche les identifiants des dispositions, les numéros des écrans et les préréglages."
+
+msgid "The Windows setting \"Show snap layouts when I drag a window to the top of my screen\". Its bar covers the ShojiScreens bar: keep it off."
+msgstr "Le réglage Windows « Afficher les dispositions d’ancrage lorsque je fais glisser une fenêtre vers le haut de mon écran ». Sa barre recouvre celle de ShojiScreens : laissez-le désactivé."
+
+msgid "The snap bar only works while ShojiScreens runs, in the notification area."
+msgstr "La barre d’ancrage ne fonctionne que lorsque ShojiScreens tourne, dans la zone de notification."
+
+msgid "Version {} · MIT License"
+msgstr "Version {} · Licence MIT"
+
+msgid "Windows draws its own snap bar at the same place, over this one: turn it off in General."
+msgstr "Windows affiche sa propre barre d’ancrage au même endroit, par-dessus celle-ci : désactivez-la dans Général."
+
+msgid "Windows of apps running as administrator cannot be moved."
+msgstr "Les fenêtres des applications lancées en administrateur ne peuvent pas être déplacées."
