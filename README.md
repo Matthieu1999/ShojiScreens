@@ -29,9 +29,7 @@ Moves the foreground window to a zone of its monitor's work area (the screen min
 
 ## Roadmap
 
-- Drag a window while holding Shift to see the zones and drop it into one.
-- Named layouts per monitor in a configuration file.
-- Stream Deck plugin with one action per zone.
+Snap bar, layout editor, presets, then Stream Deck: see [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Development
 
