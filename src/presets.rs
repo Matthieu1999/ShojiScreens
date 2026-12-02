@@ -1,42 +1,38 @@
-//! Placing apps in zones: a whole preset, or one app from the command line.
+//! Placing apps in zones: a whole preset, or one app from the command line. Also the reverse:
+//! a preset made from where the windows are.
 
+use std::collections::BTreeMap;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, RECT};
 
 use crate::apps::{self, AppWindow};
+use crate::layout::Layout;
 use crate::monitors::{self, Monitor};
 use crate::place;
-use crate::settings::{Entry, Preset, Settings};
+use crate::settings::{Preset, PresetMonitor, Settings, Slot};
 
 const LAUNCH_LIMIT: Duration = Duration::from_secs(15);
 
-/// Places every entry of a preset. Open windows are taken most recently used first, one per
-/// entry; apps marked "launch if closed" are started and placed when their window appears.
-/// Returns what could not be done.
+/// Places the app of every zone of the monitors a preset uses. Open windows are taken most
+/// recently used first, one per zone; apps marked "launch if closed" are started and placed
+/// when their window appears. Disconnected monitors are skipped. Returns what could not be done.
 pub fn activate(preset: &Preset, settings: &Settings) -> Vec<String> {
     let monitors = monitors::all();
     let open = apps::windows();
     let mut problems = Vec::new();
     let mut taken: Vec<HWND> = Vec::new();
-    let mut waiting: Vec<(&Entry, RECT)> = Vec::new();
+    let mut waiting: Vec<(&Slot, RECT)> = Vec::new();
 
-    for entry in &preset.entries {
-        let rect = match target(entry, settings, &monitors) {
-            Ok(rect) => rect,
-            Err(problem) => {
-                problems.push(problem);
-                continue;
-            }
-        };
-        if let Some(hwnd) = find(entry, &open, &taken) {
+    for (slot, rect) in targets(preset, settings, &monitors, &mut problems) {
+        if let Some(hwnd) = find(slot, &open, &taken) {
             taken.push(hwnd);
-            report(place::place(hwnd, rect), entry, &mut problems);
-        } else if entry.launch_if_closed {
-            match apps::launch(&entry.launch) {
-                Ok(()) => waiting.push((entry, rect)),
-                Err(e) => problems.push(format!("{}: {e}", entry.app)),
+            report(place::place(hwnd, rect), slot, &mut problems);
+        } else if slot.launch_if_closed {
+            match apps::launch(&slot.launch) {
+                Ok(()) => waiting.push((slot, rect)),
+                Err(e) => problems.push(format!("{}: {e}", slot.app)),
             }
         }
     }
@@ -46,10 +42,10 @@ pub fn activate(preset: &Preset, settings: &Settings) -> Vec<String> {
     while !waiting.is_empty() && Instant::now() < deadline {
         sleep(Duration::from_millis(250));
         let open = apps::windows();
-        waiting.retain(|&(entry, rect)| match find(entry, &open, &taken) {
+        waiting.retain(|&(slot, rect)| match find(slot, &open, &taken) {
             Some(hwnd) => {
                 taken.push(hwnd);
-                report(place::place(hwnd, rect), entry, &mut problems);
+                report(place::place(hwnd, rect), slot, &mut problems);
                 launched.push((hwnd, rect));
                 false
             }
@@ -57,10 +53,10 @@ pub fn activate(preset: &Preset, settings: &Settings) -> Vec<String> {
         });
     }
     settle(&launched);
-    for (entry, _) in waiting {
+    for (slot, _) in waiting {
         problems.push(format!(
             "{}: no window appeared within {} seconds",
-            entry.app,
+            slot.app,
             LAUNCH_LIMIT.as_secs()
         ));
     }
@@ -70,12 +66,12 @@ pub fn activate(preset: &Preset, settings: &Settings) -> Vec<String> {
 /// The most recently used window of `app`, started first if it has none and `launch` is set.
 /// Also says whether the app was started.
 pub fn app_window(app: &str, launch: bool) -> Result<(HWND, bool), String> {
-    let entry = Entry {
+    let slot = Slot {
         app: apps::file_name(app).into(),
         launch: app.into(),
         ..Default::default()
     };
-    if let Some(hwnd) = find(&entry, &apps::windows(), &[]) {
+    if let Some(hwnd) = find(&slot, &apps::windows(), &[]) {
         return Ok((hwnd, false));
     }
     if !launch {
@@ -87,7 +83,7 @@ pub fn app_window(app: &str, launch: bool) -> Result<(HWND, bool), String> {
     let deadline = Instant::now() + LAUNCH_LIMIT;
     while Instant::now() < deadline {
         sleep(Duration::from_millis(250));
-        if let Some(hwnd) = find(&entry, &apps::windows(), &[]) {
+        if let Some(hwnd) = find(&slot, &apps::windows(), &[]) {
             return Ok((hwnd, true));
         }
     }
@@ -109,37 +105,126 @@ pub fn settle(launched: &[(HWND, RECT)]) {
     }
 }
 
-fn target(entry: &Entry, settings: &Settings, monitors: &[Monitor]) -> Result<RECT, String> {
-    let monitor = monitors
-        .iter()
-        .find(|m| m.id == entry.monitor)
-        .ok_or_else(|| format!("{}: its monitor is not connected", entry.app))?;
-    let layout = settings.layout(&entry.layout).ok_or_else(|| {
-        format!(
-            "{}: the layout '{}' no longer exists",
-            entry.app, entry.layout
-        )
-    })?;
-    layout
-        .zone_rect(&entry.zone, monitor.work)
-        .map_err(|e| format!("{}: {e}", entry.app))
+/// Where each app of the preset goes, on the connected monitors it uses.
+fn targets<'a>(
+    preset: &'a Preset,
+    settings: &Settings,
+    monitors: &[Monitor],
+    problems: &mut Vec<String>,
+) -> Vec<(&'a Slot, RECT)> {
+    let mut out = Vec::new();
+    for (id, m) in preset.monitors.iter().filter(|(_, m)| m.used) {
+        // The preset works with the monitors at hand.
+        let Some(monitor) = monitors.iter().find(|x| &x.id == id) else {
+            continue;
+        };
+        let Some(layout) = settings.layout(&m.layout) else {
+            problems.push(format!(
+                "{}: the layout '{}' no longer exists",
+                monitor.name, m.layout
+            ));
+            continue;
+        };
+        let rects = layout.zones(monitor.work);
+        out.extend(m.placed(rects.len()).map(|(z, slot)| (slot, rects[z - 1])));
+    }
+    out
 }
 
-fn find(entry: &Entry, open: &[AppWindow], taken: &[HWND]) -> Option<HWND> {
+fn find(slot: &Slot, open: &[AppWindow], taken: &[HWND]) -> Option<HWND> {
     open.iter()
-        .find(|w| !taken.contains(&w.hwnd) && apps::matches(w, &entry.app, &entry.title))
+        .find(|w| !taken.contains(&w.hwnd) && apps::matches(w, &slot.app, &slot.title))
         .map(|w| w.hwnd)
 }
 
-fn report(result: Result<(), String>, entry: &Entry, problems: &mut Vec<String>) {
+fn report(result: Result<(), String>, slot: &Slot, problems: &mut Vec<String>) {
     if let Err(e) = result {
-        problems.push(format!("{}: {e}", entry.app));
+        problems.push(format!("{}: {e}", slot.app));
     }
+}
+
+/// The monitors whose windows fill zones, as a preset would place them: on each monitor, the
+/// layout whose zones hold the most windows, its snap bar layouts first, and the app of each
+/// of those zones. Minimized and maximized windows sit in no zone.
+pub fn capture(settings: &Settings) -> BTreeMap<String, PresetMonitor> {
+    let windows: Vec<(AppWindow, RECT)> = apps::windows()
+        .into_iter()
+        .filter_map(|w| place::frame(w.hwnd).map(|f| (w, f)))
+        .collect();
+    let frames: Vec<RECT> = windows.iter().map(|(_, f)| *f).collect();
+    let mut out = BTreeMap::new();
+    for m in monitors::all() {
+        let mut layouts = settings.favorites(&m.id);
+        for l in settings.all_layouts() {
+            if !layouts.iter().any(|f| f.id == l.id) {
+                layouts.push(l);
+            }
+        }
+        if let Some((layout, zones)) = best_fit(&layouts, m.work, &frames) {
+            let zones = zones
+                .into_iter()
+                .map(|(zone, w)| {
+                    let w = &windows[w].0;
+                    let slot = Slot {
+                        app: w.exe.clone(),
+                        name: apps::display_name(&w.launch, &w.exe),
+                        launch: w.launch.clone(),
+                        ..Default::default()
+                    };
+                    (zone, slot)
+                })
+                .collect();
+            let monitor = PresetMonitor {
+                name: m.name.clone(),
+                used: true,
+                layout: layout.id.clone(),
+                zones,
+            };
+            out.insert(m.id, monitor);
+        }
+    }
+    out
+}
+
+/// The layout whose zones hold the most windows, the first one on a tie, with the window in
+/// each of its zones: a zone number and an index in `frames`, most recently used first.
+fn best_fit<'a>(
+    layouts: &'a [Layout],
+    area: RECT,
+    frames: &[RECT],
+) -> Option<(&'a Layout, Vec<(usize, usize)>)> {
+    let mut best: Option<(&Layout, Vec<(usize, usize)>)> = None;
+    for layout in layouts {
+        let mut free = vec![true; frames.len()];
+        let mut found = Vec::new();
+        for (i, zone) in layout.zones(area).into_iter().enumerate() {
+            if let Some(w) = (0..frames.len()).find(|&w| free[w] && fills(frames[w], zone)) {
+                free[w] = false;
+                found.push((i + 1, w));
+            }
+        }
+        if !found.is_empty() && best.as_ref().is_none_or(|(_, b)| found.len() > b.len()) {
+            best = Some((layout, found));
+        }
+    }
+    best
+}
+
+/// Whether a window fills a zone, give or take a few pixels: some apps size their window in
+/// steps, such as a terminal's character cells.
+fn fills(frame: RECT, zone: RECT) -> bool {
+    const SLACK: i32 = 24;
+    (frame.left - zone.left).abs() <= SLACK
+        && (frame.top - zone.top).abs() <= SLACK
+        && (frame.right - zone.right).abs() <= SLACK
+        && (frame.bottom - zone.bottom).abs() <= SLACK
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout;
+    use windows::Win32::Graphics::Gdi::HMONITOR;
 
     fn open(hwnd: isize, exe: &str, title: &str) -> AppWindow {
         AppWindow {
@@ -150,42 +235,114 @@ mod tests {
         }
     }
 
-    fn entry(app: &str, title: &str) -> Entry {
-        Entry {
+    fn slot(app: &str, title: &str) -> Slot {
+        Slot {
             app: app.into(),
             title: title.into(),
             ..Default::default()
         }
     }
 
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn builtin(id: &str) -> Layout {
+        layout::builtins().into_iter().find(|l| l.id == id).unwrap()
+    }
+
     #[test]
-    fn two_entries_for_one_app_take_two_windows_most_recent_first() {
+    fn two_zones_for_one_app_take_two_windows_most_recent_first() {
         let windows = [
             open(1, "code.exe", "notes - Visual Studio Code"),
             open(2, "chrome.exe", "Mail"),
             open(3, "code.exe", "api - Visual Studio Code"),
         ];
-        let e = entry("code.exe", "");
-        let first = find(&e, &windows, &[]).unwrap();
+        let s = slot("code.exe", "");
+        let first = find(&s, &windows, &[]).unwrap();
         assert_eq!(first.0 as isize, 1);
-        let second = find(&e, &windows, &[first]).unwrap();
+        let second = find(&s, &windows, &[first]).unwrap();
         assert_eq!(second.0 as isize, 3);
-        assert!(find(&e, &windows, &[first, second]).is_none());
-        let titled = find(&entry("code.exe", "API"), &windows, &[]).unwrap();
+        assert!(find(&s, &windows, &[first, second]).is_none());
+        let titled = find(&slot("code.exe", "API"), &windows, &[]).unwrap();
         assert_eq!(titled.0 as isize, 3);
     }
 
     #[test]
-    fn unplaceable_entries_say_why() {
-        let settings = Settings::default();
-        let mut e = entry("app.exe", "");
-        e.layout = "columns-2".into();
-        e.zone = "1".into();
-        e.monitor = "unplugged".into();
-        assert!(
-            target(&e, &settings, &[])
-                .unwrap_err()
-                .contains("not connected")
+    fn only_used_connected_monitors_and_their_zones_are_placed() {
+        let work = rect(0, 0, 1000, 500);
+        let monitor = Monitor {
+            id: "here".into(),
+            name: "Here".into(),
+            number: 1,
+            primary: true,
+            area: work,
+            work,
+            handle: HMONITOR::default(),
+        };
+        let mut p = Preset::named("Desk".into());
+        let used = |layout: &str, zones: &[(usize, &str)]| PresetMonitor {
+            used: true,
+            layout: layout.into(),
+            zones: zones.iter().map(|&(z, a)| (z, slot(a, ""))).collect(),
+            ..Default::default()
+        };
+        p.monitors.insert(
+            "here".into(),
+            used("columns-2", &[(2, "b.exe"), (3, "aside.exe")]),
         );
+        p.monitors
+            .insert("unplugged".into(), used("columns-2", &[(1, "c.exe")]));
+        let mut off = used("columns-2", &[(1, "d.exe")]);
+        off.used = false;
+        p.monitors.insert("off".into(), off);
+
+        let mut problems = Vec::new();
+        let placed = targets(
+            &p,
+            &Settings::default(),
+            std::slice::from_ref(&monitor),
+            &mut problems,
+        );
+        let placed: Vec<_> = placed.iter().map(|(s, r)| (s.app.as_str(), *r)).collect();
+        assert_eq!(placed, [("b.exe", rect(500, 0, 1000, 500))]);
+        assert!(problems.is_empty());
+
+        p.monitors.get_mut("here").unwrap().layout = "deleted".into();
+        assert!(targets(&p, &Settings::default(), &[monitor], &mut problems).is_empty());
+        assert!(problems[0].contains("no longer exists"));
+    }
+
+    #[test]
+    fn capture_finds_the_layout_that_holds_the_most_windows() {
+        let area = rect(0, 0, 1200, 600);
+        let layouts = [
+            builtin("columns-2"),
+            builtin("columns-3"),
+            builtin("grid-2x2"),
+        ];
+        let frames = [
+            rect(400, 0, 800, 600),   // middle third
+            rect(10, 5, 395, 598),    // left third, a few pixels off
+            rect(100, 100, 300, 300), // floating
+            rect(0, 0, 400, 600),     // left third again, used less recently
+        ];
+        let (layout, zones) = best_fit(&layouts, area, &frames).unwrap();
+        assert_eq!(layout.id, "columns-3");
+        assert_eq!(
+            zones,
+            [(1, 1), (2, 0)],
+            "one window per zone, most recent first"
+        );
+
+        let halves = [rect(0, 0, 600, 600), rect(600, 0, 1200, 600)];
+        let (layout, _) = best_fit(&layouts, area, &halves).unwrap();
+        assert_eq!(layout.id, "columns-2");
+        assert!(best_fit(&layouts, area, &[rect(100, 100, 300, 300)]).is_none());
     }
 }

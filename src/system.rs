@@ -1,7 +1,12 @@
 //! Windows settings ShojiScreens uses: theme, accent color, Snap, startup.
 //! It changes only the Windows snap bar setting, and only when the user asks.
 
-use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, HANDLE, WIN32_ERROR};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegDeleteKeyValueW,
     RegGetValueW, RegSetKeyValueW,
@@ -153,6 +158,29 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
     status
         .ok()
         .map_err(|e| format!("cannot change the startup setting: {e}"))
+}
+
+/// Puts `text` on the clipboard.
+pub fn copy_text(text: &str) -> Result<(), String> {
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        OpenClipboard(None).map_err(|e| format!("cannot open the clipboard: {e}"))?;
+        let result = (|| -> windows::core::Result<()> {
+            EmptyClipboard()?;
+            let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+            let target = GlobalLock(memory).cast::<u16>();
+            if target.is_null() {
+                return Err(windows::core::Error::from_thread());
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), target, wide.len());
+            let _ = GlobalUnlock(memory);
+            // The clipboard owns the memory from here.
+            SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0)))?;
+            Ok(())
+        })();
+        let _ = CloseClipboard();
+        result.map_err(|e| format!("cannot copy: {e}"))
+    }
 }
 
 pub fn error_box(text: &str) {

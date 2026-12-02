@@ -71,17 +71,32 @@ The settings window runs in its own process and uses no memory once closed.
 
 ## Presets
 
-A preset puts several apps in their zones in one go. In the Presets tab:
+A preset puts several apps in their zones in one go. In the Presets tab, the map shows your
+monitors as Windows arranges them:
 
-- add an app from the open windows, or any program with "Add a program…";
-- for each app, choose the monitor, the layout and the zone. Shift+click a second zone to cover
-  several;
+- turn on the monitors the preset arranges. The others keep their windows where they are;
+- give each monitor a grid. The arrows under it go through its snap bar layouts first, then every
+  other layout; the grid itself opens the full list, grouped and searchable;
+- click a zone, then pick its app: an app with an open window, a program of your other presets,
+  or any program with "Browse for a program…". A zone holds one window. Two zones can hold the
+  same app: each takes another of its windows;
 - optionally, give a few words of the window title to tell two windows of the same app apart;
-- tick "Launch if not running" to start the app when it is closed. Otherwise a closed app is skipped.
+- tick "Start it if it isn't open" to start the app when it is closed. Otherwise a closed app is
+  skipped.
 
-Activate a preset with "Activate now", from the Presets item of the tray menu, or with
-`shojiscreens preset "<name>"`. Open windows are taken most recently used first, one per entry.
-Launched apps are placed as soon as their window appears, within 15 seconds.
+Trying a grid with fewer zones keeps the apps of the missing zones aside: they come back with a
+grid that has those zones, and are not placed in the meantime.
+
+"Capture my windows" makes a preset from where your windows are: on each monitor, the layout
+whose zones hold the most windows, and the app of each of those zones.
+
+Activate a preset with "Activate", from the Presets item of the tray menu, or with
+`shojiscreens preset "<name>"`. Open windows are taken most recently used first, one per zone.
+Launched apps are placed as soon as their window appears, within 15 seconds. A monitor that is
+not connected is skipped.
+
+Presets saved by versions before 0.4 are converted when they are read: each monitor takes the
+layout of its first app, and an app whose zone is taken moves to a free zone.
 
 ## Command line
 
@@ -116,8 +131,8 @@ or with `--app` the most recently used window of that app (an executable name su
 | `shojiscreens snap wide-center 1 --app chrome.exe --launch` | Chrome in the left column, started if needed |
 | `shojiscreens preset "Morning"` | every app of the Morning preset in its zone |
 
-`preset` exits with an error listing what it could not place, for example an app whose monitor
-is not connected.
+`preset` exits with an error listing what it could not place, for example an app that did not
+start in time.
 
 ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:
 `shojiscreens list | Out-Host`.

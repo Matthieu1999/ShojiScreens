@@ -32,18 +32,9 @@ pub fn place(hwnd: HWND, target: RECT) -> Result<(), String> {
         // the second pass corrects that.
         for _ in 0..2 {
             // Windows draw invisible resize borders outside their visible frame.
-            let (mut outer, mut frame) = (RECT::default(), RECT::default());
+            let mut outer = RECT::default();
             GetWindowRect(hwnd, &mut outer).map_err(|e| e.to_string())?;
-            if DwmGetWindowAttribute(
-                hwnd,
-                DWMWA_EXTENDED_FRAME_BOUNDS,
-                (&raw mut frame).cast(),
-                size_of::<RECT>() as u32,
-            )
-            .is_err()
-            {
-                frame = outer;
-            }
+            let frame = visible_frame(hwnd).unwrap_or(outer);
             let left = target.left - (frame.left - outer.left);
             let top = target.top - (frame.top - outer.top);
             let right = target.right + (outer.right - frame.right);
@@ -61,4 +52,25 @@ pub fn place(hwnd: HWND, target: RECT) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Where a window is, as `place` puts it: its visible frame, in physical pixels. None for a
+/// minimized or maximized window, which sits in no zone.
+pub fn frame(hwnd: HWND) -> Option<RECT> {
+    let resting = unsafe { !IsZoomed(hwnd).as_bool() && !IsIconic(hwnd).as_bool() };
+    resting.then(|| visible_frame(hwnd)).flatten()
+}
+
+fn visible_frame(hwnd: HWND) -> Option<RECT> {
+    let mut frame = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut frame).cast(),
+            size_of::<RECT>() as u32,
+        )
+    }
+    .ok()
+    .map(|()| frame)
 }
