@@ -243,16 +243,20 @@ somewhere safe:
 Whoever has that file and its password can sign updates. Without it, installed versions can no
 longer update themselves: a new key means one update downloaded by hand.
 
-Then, for each release, from an up-to-date `main` whose CI has passed, with the version raised in
-`Cargo.toml` and the notes in a Markdown file:
+Then, for each release, raise the version in `Cargo.toml` and merge. From an up-to-date `main`,
+with the notes in a Markdown file outside the repository:
 
 ```
-.\scripts\release.ps1 -Pfx D:\keys\shojiscreens-release.pfx -Notes notes.md
+powershell -ExecutionPolicy Bypass -File .\scripts\release.ps1 -Pfx D:\keys\shojiscreens-release.pfx -Notes D:\notes\notes.md
 ```
 
-It builds the release and the installer, signs the installer (`scripts\sign-release.ps1`), and
-publishes `v<version>` with `ShojiScreens-Setup-<version>.exe` and `ShojiScreens-Setup-<version>.exe.sig`,
-the names the app looks for. `-DryRun` builds and signs without publishing.
+The same script, with the same steps, publishes Corelume and deskfolds releases. It builds the
+release without the paths of your PC and stops if the exe still holds one. It builds the installer
+and signs it (`scripts\sign-release.ps1`). Then, on GitHub, it tags `v<version>`, publishes the
+release with `ShojiScreens-Setup-<version>.exe` and `ShojiScreens-Setup-<version>.exe.sig`, the
+names the app looks for, and keeps the released commit as the branch `release/<version>`. Nothing
+is pushed from your PC: the commit already passed the pre-push checks on its way to `main`.
+`-DryRun` builds, checks and signs without publishing.
 
 ## License
 
