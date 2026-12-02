@@ -181,6 +181,7 @@ The 1.0 release, then a Stream Deck plugin: see [docs/ROADMAP.md](docs/ROADMAP.m
 ## Development
 
 Requires [Rust](https://rustup.rs) (MSVC toolchain), [gitleaks](https://github.com/gitleaks/gitleaks),
+[cargo-audit](https://github.com/rustsec/rustsec/tree/main/cargo-audit) (`cargo install cargo-audit --locked`)
 and [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer.
 
 ```
@@ -212,7 +213,9 @@ git config core.hooksPath .githooks
 - `pre-commit` blocks commits that contain secrets.
 - `commit-msg` blocks co-author trailers and generated-with lines.
 - `pre-push` runs the whole CI before anything is pushed: formatting, lints, tests, a secret scan of the
-  history, the release build and the installer. It tests the working tree, so it requires a clean one,
+  history, a check of the dependencies against the RustSec advisories, the release build and the
+  installer. A known vulnerability or unsound code in a dependency blocks the push; crates that are
+  only unmaintained are counted. It tests the working tree, so it requires a clean one,
   and only pushes of the current commit.
 - `reference-transaction` then marks the pushed commit as passed on GitHub, with the `local-ci` status
   that pull requests require. It needs the GitHub CLI (`gh`), signed in. GitHub does not run the CI on

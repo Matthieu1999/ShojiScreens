@@ -24,6 +24,18 @@ cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 gitleaks git --redact --no-banner
+
+# Known vulnerabilities in the dependencies, and unsound code, from the RustSec database. Crates
+# that are only unmaintained are counted, not blocking: they have no fixed version to move to.
+if ! command -v cargo-audit >/dev/null 2>&1; then
+  echo "pre-push: cargo-audit is not installed: cargo install cargo-audit --locked" >&2
+  exit 1
+fi
+audit="$(cargo audit --deny unsound 2>&1)" || {
+  echo "$audit" >&2
+  exit 1
+}
+echo "$audit" | tail -n 1
 cargo build --release --locked
 
 # The installer, as users get it. Inno Setup is per user or for all users.
