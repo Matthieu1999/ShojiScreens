@@ -104,7 +104,9 @@ fn usage() -> ExitCode {
 /// Asks the background app and the settings window to close, as their own Quit does, and
 /// waits up to 5 seconds for each. The installer uses it before replacing or removing files.
 fn quit() {
-    let background = unsafe { FindWindowW(w!("ShojiScreens.App"), PCWSTR::null()) }.ok();
+    let background = unsafe { FindWindowW(w!("ShojiScreens.App"), PCWSTR::null()) }
+        .ok()
+        .filter(|&hwnd| crate::apps::is_ours(hwnd));
     for hwnd in [background, crate::ui::find_window()].into_iter().flatten() {
         unsafe {
             let mut pid = 0;

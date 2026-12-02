@@ -187,22 +187,29 @@ fn description(path: &str) -> Option<String> {
         if size == 0 {
             return None;
         }
-        let mut data = vec![0u8; size as usize];
+        // In u16, so that the values read from it are aligned.
+        let mut data = vec![0u16; (size as usize).div_ceil(2)];
         GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).ok()?;
-        let query = |key: &HSTRING| -> Option<&[u16]> {
+        // The file is any program the user runs: what it declares is checked against the block.
+        let query = |key: &HSTRING, length_in_bytes: bool| -> Option<&[u16]> {
             let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
             let found = VerQueryValueW(data.as_ptr().cast(), key, &mut ptr, &mut len).as_bool();
-            (found && !ptr.is_null() && len > 0)
-                .then(|| std::slice::from_raw_parts(ptr as *const u16, len as usize))
+            if !found || ptr.is_null() {
+                return None;
+            }
+            let start = (ptr as usize).checked_sub(data.as_ptr() as usize)? / 2;
+            let room = data.len().checked_sub(start)?;
+            let count = if length_in_bytes { len / 2 } else { len } as usize;
+            (count > 0).then(|| &data[start..start + count.min(room)])
         };
-        // The first language and code page the program declares.
-        let lang = query(&HSTRING::from(r"\VarFileInfo\Translation"))?;
+        // The first language and code page the program declares. Its length is in bytes.
+        let lang = query(&HSTRING::from(r"\VarFileInfo\Translation"), true)?;
         let key = format!(
             r"\StringFileInfo\{:04x}{:04x}\FileDescription",
             lang[0],
             lang.get(1)?
         );
-        let text = query(&HSTRING::from(key))?;
+        let text = query(&HSTRING::from(key), false)?;
         let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
         Some(String::from_utf16_lossy(&text[..end]))
     }
@@ -259,6 +266,17 @@ fn describe(hwnd: HWND, own_process: u32) -> Option<AppWindow> {
             launch: app_id.map_or(path.clone(), |id| format!(r"shell:AppsFolder\{id}")),
             title,
         })
+    }
+}
+
+/// Whether a window belongs to a process started from this same executable: any program can
+/// give its windows ShojiScreens' class name or title.
+pub fn is_ours(hwnd: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    match (process(pid), std::env::current_exe()) {
+        (Some((path, _)), Ok(exe)) => path.eq_ignore_ascii_case(&exe.to_string_lossy()),
+        _ => false,
     }
 }
 

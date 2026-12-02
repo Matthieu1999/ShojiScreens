@@ -1,7 +1,7 @@
 //! Windows settings ShojiScreens uses: theme, accent color, Snap, startup.
 //! It changes only the Windows snap bar setting, and only when the user asks.
 
-use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, HANDLE, WIN32_ERROR};
+use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, GlobalFree, HANDLE, HWND, WIN32_ERROR};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -160,22 +160,27 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
         .map_err(|e| format!("cannot change the startup setting: {e}"))
 }
 
-/// Puts `text` on the clipboard.
-pub fn copy_text(text: &str) -> Result<(), String> {
+/// Puts `text` on the clipboard. Windows asks for the window that owns the clipboard's content.
+pub fn copy_text(owner: Option<HWND>, text: &str) -> Result<(), String> {
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
-        OpenClipboard(None).map_err(|e| format!("cannot open the clipboard: {e}"))?;
+        OpenClipboard(owner).map_err(|e| format!("cannot open the clipboard: {e}"))?;
         let result = (|| -> windows::core::Result<()> {
             EmptyClipboard()?;
             let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
             let target = GlobalLock(memory).cast::<u16>();
             if target.is_null() {
-                return Err(windows::core::Error::from_thread());
+                let error = windows::core::Error::from_thread();
+                let _ = GlobalFree(Some(memory));
+                return Err(error);
             }
             std::ptr::copy_nonoverlapping(wide.as_ptr(), target, wide.len());
             let _ = GlobalUnlock(memory);
-            // The clipboard owns the memory from here.
-            SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0)))?;
+            // The clipboard owns the memory once it takes it; until then, it is ours to free.
+            if let Err(e) = SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))) {
+                let _ = GlobalFree(Some(memory));
+                return Err(e);
+            }
             Ok(())
         })();
         let _ = CloseClipboard();

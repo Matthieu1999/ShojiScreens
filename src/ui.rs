@@ -59,6 +59,7 @@ pub fn find_window() -> Option<HWND> {
     ]
     .into_iter()
     .find_map(|title| unsafe { FindWindowW(PCWSTR::null(), title) }.ok())
+    .filter(|&hwnd| apps::is_ours(hwnd))
 }
 
 pub fn run() -> ExitCode {
@@ -489,7 +490,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     on!(on_copy_preset_command, |ui, s| {
         let Some(p) = s.current_preset() else { return };
         let command = format!("shojiscreens preset \"{}\"", p.name);
-        match system::copy_text(&command) {
+        match system::copy_text(find_window(), &command) {
             Ok(()) => notify(ui, NOTICE_COPIED, command),
             Err(e) => ui.set_error(e.into()),
         }

@@ -41,11 +41,17 @@ pub struct Installer {
     pub sha256: Option<String>,
 }
 
-/// `SHOJISCREENS_UPDATE_URL` replaces the GitHub address, to test the whole update path against
-/// a local server; it also allows plain `http` addresses.
+/// In debug builds, `SHOJISCREENS_UPDATE_URL` replaces the GitHub address, to test the whole
+/// update path against a local server; it also allows plain `http` addresses. Published builds
+/// ignore it, so that nothing can point their updates elsewhere.
 fn test_url() -> Option<String> {
-    std::env::var("SHOJISCREENS_UPDATE_URL").ok()
+    cfg!(debug_assertions)
+        .then(|| std::env::var("SHOJISCREENS_UPDATE_URL").ok())
+        .flatten()
 }
+
+/// Far above the size of an installer: a server that sends more is not GitHub.
+const MAX_ANSWER: usize = 64 << 20;
 
 /// Addresses from GitHub's answer are opened or downloaded only over https.
 fn allowed(url: &str) -> Result<(), String> {
@@ -78,12 +84,7 @@ pub fn download(installer: &Installer) -> Result<PathBuf, String> {
     if status != 200 {
         return Err(format!("the download answered with status {status}"));
     }
-    if let Some(expected) = &installer.sha256 {
-        let actual = sha256(&bytes)?;
-        if &actual != expected {
-            return Err("the downloaded installer does not match its published digest".into());
-        }
-    }
+    verify(&bytes, installer.sha256.as_deref())?;
     let path = std::env::temp_dir().join(&installer.name);
     std::fs::write(&path, bytes).map_err(|e| format!("cannot save the installer: {e}"))?;
     Ok(path)
@@ -244,6 +245,9 @@ fn get(url: &str) -> Result<(u32, Vec<u8>), String> {
                 break;
             }
             body.extend_from_slice(&chunk[..read as usize]);
+            if body.len() > MAX_ANSWER {
+                return Err("the answer is too large".into());
+            }
         }
         Ok((status, body))
     }
@@ -257,6 +261,16 @@ impl Drop for Handle {
         if !self.0.is_null() {
             let _ = unsafe { WinHttpCloseHandle(self.0) };
         }
+    }
+}
+
+/// An installer without a published digest is refused, as is one that does not match it.
+fn verify(bytes: &[u8], expected: Option<&str>) -> Result<(), String> {
+    let expected = expected.ok_or("the release does not publish the installer's digest")?;
+    if sha256(bytes)? == expected {
+        Ok(())
+    } else {
+        Err("the downloaded installer does not match its published digest".into())
     }
 }
 
@@ -343,6 +357,14 @@ mod tests {
         );
         assert!(split_url("ftp://example.com/").is_err());
         assert!(split_url("https://").is_err());
+    }
+
+    #[test]
+    fn an_installer_needs_a_matching_digest() {
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify(b"abc", Some(abc)).is_ok());
+        assert!(verify(b"abd", Some(abc)).is_err());
+        assert!(verify(b"abc", None).is_err(), "no digest, no install");
     }
 
     #[test]
