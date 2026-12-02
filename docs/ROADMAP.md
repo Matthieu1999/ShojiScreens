@@ -92,16 +92,23 @@ Each milestone ends with something usable, and each item is one pull request or 
 - **General**: start with Windows, the Windows snap bar notice, About (version, license, Slint attribution).
 - Every interface string is translatable from the start.
 
-### M4: Presets (done)
+### M4: Presets (done, reworked in 0.4)
 
-- A preset is a name and a list of entries. An entry is an app, chosen from open windows or from
-  an `.exe` (Microsoft Store apps included), with an optional window title filter, plus a monitor,
-  a layout, a zone or span, and "Launch if not running".
+- A preset is a name and, for each monitor it uses, a layout and the app of each zone. Monitors it
+  does not use are left alone. An app is chosen from open windows, from the other presets or from
+  an `.exe` (Microsoft Store apps included), with an optional window title filter and "Start it if
+  it isn't open".
+- One window per zone (custom layouts are there for other shapes). Two zones can hold the same
+  app: each takes another of its windows, the most recently used first.
+- The settings show the monitors as arranged in Windows; a zone is clicked to choose its app.
+  Each monitor's grid is changed with arrows (its snap bar layouts first) or picked from a
+  grouped, searchable list. Apps in zones a new grid lacks are kept aside, not deleted.
+- "Capture my windows" makes a preset from where the windows are.
 - Activate from the tray, the settings window, or `preset "<name>"` on the command line.
-- Each entry takes one window, the most recently used first. Two entries for the same app
-  take two different windows.
+- A disconnected monitor stays in the preset, shown as such, and is skipped on activation.
+- Presets of the 0.3 format (one entry per app, each with its own layout and zone or span) are
+  converted on reading, without losing an app.
 - A launched app is placed as soon as its window appears, with a 15-second limit.
-  An entry whose monitor is disconnected is skipped.
 - `snap` also accepts `--app <exe>` and `--launch`, to target a specific app like the
   Elgato Window Mover actions do.
 

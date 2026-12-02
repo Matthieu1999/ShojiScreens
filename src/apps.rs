@@ -1,18 +1,29 @@
 //! Open app windows, and what identifies their app: the executable, and the Store app id.
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, SIZE};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, GetDIBits, GetObjectW,
+};
+use windows::Win32::Storage::FileSystem::{
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY,
+    SIIGBF_ICONONLY, ShellExecuteW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW,
     GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::place;
 
@@ -72,6 +83,129 @@ pub fn launch(target: &str) -> Result<(), String> {
 
 pub fn file_name(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
+}
+
+/// The name people know an app by, from what starts it: a program's description, such as
+/// "Visual Studio Code", or a Store app's name. The executable name when there is neither.
+/// Store apps need COM on the calling thread.
+pub fn display_name(launch: &str, exe: &str) -> String {
+    let name = if launch.starts_with(STORE_APPS) {
+        shell_item(launch).and_then(|item| unsafe {
+            let text = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+            let name = text.to_string().ok();
+            CoTaskMemFree(Some(text.0 as *const _));
+            name
+        })
+    } else {
+        description(launch)
+    };
+    name.map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| exe.to_string())
+}
+
+/// The app's icon at `size` pixels, as RGBA rows, not premultiplied. Needs COM on the calling
+/// thread.
+pub fn icon(launch: &str, size: i32) -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let factory: IShellItemImageFactory = shell_item(launch)?.cast().ok()?;
+        let bitmap = factory
+            .GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY)
+            .ok()?;
+        let mut header = BITMAP::default();
+        let read = GetObjectW(
+            bitmap.into(),
+            size_of::<BITMAP>() as i32,
+            Some((&raw mut header).cast()),
+        );
+        let (w, h) = (header.bmWidth, header.bmHeight);
+        let mut pixels = vec![0u8; (w.max(0) * h.max(0) * 4) as usize];
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h, // top row first
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let dc = CreateCompatibleDC(None);
+        let rows = GetDIBits(
+            dc,
+            bitmap,
+            0,
+            h.max(0) as u32,
+            Some(pixels.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(bitmap.into());
+        if read == 0 || rows == 0 || w <= 0 || h <= 0 {
+            return None;
+        }
+        // Windows stores blue first.
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+        }
+        straight_alpha(&mut pixels);
+        Some((w as u32, h as u32, pixels))
+    }
+}
+
+/// The shell gives premultiplied pixels, except for icons without transparency, whose alpha is
+/// all zeros, and some old ones whose colors exceed their alpha. All come out straight and
+/// visible.
+fn straight_alpha(rgba: &mut [u8]) {
+    let pixels = rgba.as_chunks_mut::<4>().0;
+    if pixels.iter().all(|p| p[3] == 0) {
+        pixels.iter_mut().for_each(|p| p[3] = 255);
+    } else if pixels.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])) {
+        for p in pixels.iter_mut().filter(|p| p[3] > 0) {
+            let a = u16::from(p[3]);
+            for c in &mut p[..3] {
+                *c = (u16::from(*c) * 255 / a) as u8;
+            }
+        }
+    }
+}
+
+const STORE_APPS: &str = r"shell:AppsFolder\";
+
+fn shell_item(target: &str) -> Option<IShellItem> {
+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(target), None).ok() }
+}
+
+/// The "File description" of a program's version information.
+fn description(path: &str) -> Option<String> {
+    unsafe {
+        let path = HSTRING::from(path);
+        let size = GetFileVersionInfoSizeW(&path, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&path, None, size, data.as_mut_ptr().cast()).ok()?;
+        let query = |key: &HSTRING| -> Option<&[u16]> {
+            let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
+            let found = VerQueryValueW(data.as_ptr().cast(), key, &mut ptr, &mut len).as_bool();
+            (found && !ptr.is_null() && len > 0)
+                .then(|| std::slice::from_raw_parts(ptr as *const u16, len as usize))
+        };
+        // The first language and code page the program declares.
+        let lang = query(&HSTRING::from(r"\VarFileInfo\Translation"))?;
+        let key = format!(
+            r"\StringFileInfo\{:04x}{:04x}\FileDescription",
+            lang[0],
+            lang.get(1)?
+        );
+        let text = query(&HSTRING::from(key))?;
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        Some(String::from_utf16_lossy(&text[..end]))
+    }
 }
 
 fn describe(hwnd: HWND, own_process: u32) -> Option<AppWindow> {
@@ -165,6 +299,37 @@ mod tests {
             launch: String::new(),
             title: title.into(),
         }
+    }
+
+    #[test]
+    fn apps_show_their_own_name_and_icon() {
+        let _ = unsafe {
+            windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            )
+        };
+        let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        let explorer = format!(r"{windir}\explorer.exe");
+        let name = display_name(&explorer, "explorer.exe");
+        assert!(!name.is_empty() && name != "explorer.exe", "{name}");
+        assert_eq!(display_name(r"C:\nowhere\gone.exe", "gone.exe"), "gone.exe");
+        let (w, h, pixels) = icon(&explorer, 32).unwrap();
+        assert!(w > 0 && h > 0 && pixels.len() == (w * h * 4) as usize);
+        assert!(icon(r"C:\nowhere\gone.exe", 32).is_none());
+    }
+
+    #[test]
+    fn icon_pixels_come_out_straight_and_visible() {
+        let mut premultiplied = [100, 50, 0, 128, 0, 0, 0, 0];
+        straight_alpha(&mut premultiplied);
+        assert_eq!(premultiplied, [199, 99, 0, 128, 0, 0, 0, 0]);
+        let mut opaque_without_alpha = [10, 20, 30, 0];
+        straight_alpha(&mut opaque_without_alpha);
+        assert_eq!(opaque_without_alpha, [10, 20, 30, 255]);
+        let mut straight = [200, 10, 10, 100];
+        straight_alpha(&mut straight);
+        assert_eq!(straight, [200, 10, 10, 100]);
     }
 
     #[test]

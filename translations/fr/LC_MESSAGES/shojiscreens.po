@@ -102,44 +102,8 @@ msgstr "Préréglages"
 msgid "New preset"
 msgstr "Nouveau préréglage"
 
-msgid "A preset puts your apps in their zones in one go. Create one to start."
-msgstr "Un préréglage place vos applications dans leurs zones en une seule fois. Créez-en un pour commencer."
-
 msgid "Preset name"
 msgstr "Nom du préréglage"
-
-msgid "Activate now"
-msgstr "Activer maintenant"
-
-msgid "Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\""
-msgstr "Les fenêtres ouvertes sont placées, la plus récemment utilisée d’abord. Les applications marquées « Lancer si fermée » sont démarrées, puis placées dès que leur fenêtre apparaît. Cliquez sur une zone pour la choisir ; Maj+clic pour en couvrir plusieurs. Ligne de commande : shojiscreens preset \"{}\""
-
-msgid "Window title contains (optional)"
-msgstr "Le titre de la fenêtre contient (facultatif)"
-
-msgid "Window title filter for {}"
-msgstr "Filtre de titre de fenêtre pour {}"
-
-msgid "Launch if not running"
-msgstr "Lancer si fermée"
-
-msgid "This monitor is not connected."
-msgstr "Cet écran n’est pas connecté."
-
-msgid "This layout no longer exists."
-msgstr "Cette disposition n’existe plus."
-
-msgid "Choose a zone."
-msgstr "Choisissez une zone."
-
-msgid "Add this app"
-msgstr "Ajouter cette application"
-
-msgid "Refresh"
-msgstr "Actualiser"
-
-msgid "Add a program…"
-msgstr "Ajouter un programme…"
 
 msgid "General"
 msgstr "Général"
@@ -246,9 +210,6 @@ msgstr "Tous les écrans les partagent. Cochez « Utiliser des dispositions pro
 msgid "Any tool that starts a program can place windows with these commands."
 msgstr "Tout outil capable de lancer un programme peut placer des fenêtres avec ces commandes."
 
-msgid "Apps marked \"Launch if not running\" are started first."
-msgstr "Les applications marquées « Lancer si fermée » sont d’abord démarrées."
-
 msgid "Built-in layouts cannot be changed. Every change is saved at once."
 msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Chaque changement est enregistré aussitôt."
 
@@ -269,9 +230,6 @@ msgstr "Dans Dispositions, créez une grille ou dupliquez une disposition, puis 
 
 msgid "In Monitors, add, remove and reorder the layouts of the snap bar."
 msgstr "Dans Écrans, ajoutez, retirez et réordonnez les dispositions de la barre d’ancrage."
-
-msgid "In Presets, list apps with their monitor, layout and zone."
-msgstr "Dans Préréglages, listez des applications avec leur écran, leur disposition et leur zone."
 
 msgid "Installed version: {}"
 msgstr "Version installée : {}"
@@ -311,3 +269,182 @@ msgstr "Windows affiche sa propre barre d’ancrage au même endroit, par-dessus
 
 msgid "Windows of apps running as administrator cannot be moved."
 msgstr "Les fenêtres des applications lancées en administrateur ne peuvent pas être déplacées."
+
+msgid "+ App"
+msgstr "+ Application"
+
+msgid "A preset puts your apps in their zones in one go. Create one, or capture your windows, to start."
+msgstr "Un préréglage place vos applications dans leurs zones en une fois. Créez-en un, ou capturez vos fenêtres, pour commencer."
+
+msgid "Activate"
+msgstr "Activer"
+
+msgid "Activate places each app in its zone. Try other grids with the arrows under each monitor: the map follows."
+msgstr "Activer place chaque application dans sa zone. Essayez d’autres grilles avec les flèches sous chaque écran : la carte suit."
+
+msgid "Activating \"{}\"…"
+msgstr "Activation de « {} »…"
+
+msgid "Apps in this preset"
+msgstr "Applications de ce préréglage"
+
+msgid "Apps marked \"Start it if it isn't open\" are started first."
+msgstr "Les applications marquées « La démarrer si elle n’est pas ouverte » sont d’abord démarrées."
+
+msgid "Browse for a program…"
+msgstr "Choisir un programme…"
+
+msgid "Capture makes a preset from where your windows are now."
+msgstr "La capture crée un préréglage à partir de la position actuelle de vos fenêtres."
+
+msgid "Capture my windows"
+msgstr "Capturer mes fenêtres"
+
+msgid "Click a zone on a monitor to choose the app that goes there."
+msgstr "Cliquez sur une zone d’un écran pour choisir l’application qui y va."
+
+msgid "Close the grid list"
+msgstr "Fermer la liste des grilles"
+
+msgid "Close the zone"
+msgstr "Fermer la zone"
+
+msgid "Copied: {}"
+msgstr "Copié : {}"
+
+msgid "Copy command"
+msgstr "Copier la commande"
+
+msgid "Empty this zone"
+msgstr "Vider cette zone"
+
+msgid "Favorite · {} of {}"
+msgstr "Favorite · {} sur {}"
+
+msgid "Favorites are this monitor's snap bar grids, from the Monitors tab. New grids are made in the Layouts tab."
+msgstr "Les favorites sont les grilles de la barre d’ancrage de cet écran, réglées dans l’onglet Écrans. Les nouvelles grilles se créent dans l’onglet Dispositions."
+
+msgid "Favorites on this monitor"
+msgstr "Favorites de cet écran"
+
+msgid "Grid on {}: {}. Show every grid"
+msgstr "Grille de {} : {}. Afficher toutes les grilles"
+
+msgid "Grids"
+msgstr "Grilles"
+
+msgid "Grids for {}"
+msgstr "Grilles pour {}"
+
+msgid "In Presets, choose the monitors a preset arranges and a grid for each, then click a zone to choose its app. A zone holds one window."
+msgstr "Dans Préréglages, choisissez les écrans qu’un préréglage organise et une grille pour chacun, puis cliquez sur une zone pour choisir son application. Une zone contient une fenêtre."
+
+msgid "Next grid on {}"
+msgstr "Grille suivante sur {}"
+
+msgid "No app yet."
+msgstr "Aucune application pour l’instant."
+
+msgid "No grid matches."
+msgstr "Aucune grille ne correspond."
+
+msgid "No open app matches."
+msgstr "Aucune application ouverte ne correspond."
+
+msgid "No window fills a zone. Place your windows with the snap bar, then capture again."
+msgstr "Aucune fenêtre n’occupe une zone. Placez vos fenêtres avec la barre d’ancrage, puis recommencez la capture."
+
+msgid "Not connected: skipped when you activate."
+msgstr "Non connecté : ignoré à l’activation."
+
+msgid "Not used"
+msgstr "Non utilisé"
+
+msgid "Only windows whose title contains"
+msgstr "Seulement les fenêtres dont le titre contient"
+
+msgid "Open now"
+msgstr "Ouvertes en ce moment"
+
+msgid "Optional"
+msgstr "Facultatif"
+
+msgid "Or arrange your windows with the snap bar, then click Capture my windows: the preset is made from where they are."
+msgstr "Ou disposez vos fenêtres avec la barre d’ancrage, puis cliquez sur Capturer mes fenêtres : le préréglage est créé à partir de leur position."
+
+msgid "Other layouts"
+msgstr "Autres dispositions"
+
+msgid "Other programs"
+msgstr "Autres programmes"
+
+msgid "Pick a grid for each monitor you use, then click a zone to put an app in it."
+msgstr "Choisissez une grille pour chaque écran utilisé, puis cliquez sur une zone pour y mettre une application."
+
+msgid "Previous grid on {}"
+msgstr "Grille précédente sur {}"
+
+msgid "Programs from your presets show here."
+msgstr "Les programmes de vos préréglages s’affichent ici."
+
+msgid "Search apps"
+msgstr "Rechercher une application"
+
+msgid "Search grids"
+msgstr "Rechercher une grille"
+
+msgid "Some apps were not placed: {}"
+msgstr "Certaines applications n’ont pas été placées : {}"
+
+msgid "Start it if it isn't open"
+msgstr "La démarrer si elle n’est pas ouverte"
+
+msgid "Turn on at least one monitor below."
+msgstr "Activez au moins un écran ci-dessous."
+
+msgid "Use this monitor"
+msgstr "Utiliser cet écran"
+
+msgid "Use {} in this preset"
+msgstr "Utiliser {} dans ce préréglage"
+
+msgid "Used"
+msgstr "Utilisé"
+
+msgid "Windows captured: {}. Check the zones, then rename the preset."
+msgstr "Fenêtres capturées : {}. Vérifiez les zones, puis renommez le préréglage."
+
+msgid "Your layouts"
+msgstr "Vos dispositions"
+
+msgid "Zone {} on {}: empty"
+msgstr "Zone {} de {} : vide"
+
+msgid "Zone {} on {}: {}"
+msgstr "Zone {} de {} : {}"
+
+msgid "Zone {} · {}"
+msgstr "Zone {} · {}"
+
+msgid "Zone {} · {} · not in this grid"
+msgstr "Zone {} · {} · absente de cette grille"
+
+msgid "Zone {} · {} · started if closed"
+msgstr "Zone {} · {} · démarrée si fermée"
+
+msgid "\"{}\" activated."
+msgstr "« {} » activé."
+
+msgid "{} kept aside: this grid has fewer zones."
+msgstr "{} mis de côté : cette grille a moins de zones."
+
+msgid "{} of {}"
+msgstr "{} sur {}"
+
+msgid "{}: windows stay where they are"
+msgstr "{} : les fenêtres restent où elles sont"
+
+msgid "{n} app"
+msgid_plural "{n} apps"
+msgstr[0] "{n} application"
+msgstr[1] "{n} applications"

@@ -58,6 +58,8 @@ fn translate(english: &'static str, french: bool) -> &'static str {
         "4 × 2 grid" => "Grille 4 × 2",
         "2 rows" => "2 lignes",
         "3 rows" => "3 lignes",
+        "My setup" => "Ma disposition",
+        "Disconnected monitor" => "Écran déconnecté",
         _ => english,
     }
 }
@@ -92,6 +94,8 @@ mod tests {
             "4 × 2 grid",
             "2 rows",
             "3 rows",
+            "My setup",
+            "Disconnected monitor",
         ] {
             assert_ne!(translate(english, true), english, "{english}");
             assert_eq!(translate(english, false), english);

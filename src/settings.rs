@@ -37,29 +37,110 @@ impl Default for Settings {
     }
 }
 
-/// A saved arrangement: which app goes in which zone of which monitor.
+/// A saved arrangement: on each monitor it uses, a grid, and the app of each zone.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preset {
     /// Unique: the tray menu and `preset "<name>"` use it.
     pub name: String,
-    pub entries: Vec<Entry>,
+    /// By monitor id. The preset leaves the other monitors as they are.
+    pub monitors: BTreeMap<String, PresetMonitor>,
+    /// The format before version 0.4, read once and moved into `monitors`.
+    #[serde(skip_serializing)]
+    entries: Vec<Entry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Entry {
+pub struct PresetMonitor {
+    /// Last known name, to show the monitor while it is disconnected.
+    pub name: String,
+    /// Off: the preset leaves this monitor alone, and keeps its grid and apps for later.
+    pub used: bool,
+    pub layout: String,
+    /// The app of each zone, by zone number: one window per zone. Zones the layout lacks are
+    /// kept, so that trying another grid loses nothing, but they are not placed.
+    pub zones: BTreeMap<usize, Slot>,
+}
+
+/// The app of a zone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slot {
     /// Executable file name that identifies the app's windows, such as `chrome.exe`.
     pub app: String,
+    /// The name people know it by, such as "Google Chrome".
+    pub name: String,
     /// What starts the app: an executable path, or `shell:AppsFolder\<id>` for a Store app.
     pub launch: String,
     /// When not empty, only windows whose title contains it, ignoring case.
     pub title: String,
-    pub monitor: String,
-    pub layout: String,
-    /// A zone number, or a span `A-B`.
-    pub zone: String,
     pub launch_if_closed: bool,
+}
+
+/// One app of a preset in the format before version 0.4, where each app had its own layout.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Entry {
+    app: String,
+    launch: String,
+    title: String,
+    monitor: String,
+    layout: String,
+    /// A zone number, or a span `A-B`.
+    zone: String,
+    launch_if_closed: bool,
+}
+
+impl Preset {
+    pub fn named(name: String) -> Self {
+        Preset {
+            name,
+            ..Default::default()
+        }
+    }
+
+    /// Moves the entries of the format before 0.4 into `monitors`. A monitor takes the layout
+    /// of its first entry. Each entry goes to the first zone of its span, or to the first free
+    /// zone when that one is taken or its layout differs: no app is lost.
+    fn migrate(&mut self) {
+        for e in std::mem::take(&mut self.entries) {
+            let m = self
+                .monitors
+                .entry(e.monitor)
+                .or_insert_with(|| PresetMonitor {
+                    used: true,
+                    layout: e.layout.clone(),
+                    ..Default::default()
+                });
+            let wanted = (e.layout == m.layout)
+                .then(|| e.zone.split('-').next()?.trim().parse::<usize>().ok())
+                .flatten()
+                .filter(|z| *z >= 1 && !m.zones.contains_key(z));
+            let zone =
+                wanted.unwrap_or_else(|| (1..).find(|z| !m.zones.contains_key(z)).unwrap_or(1));
+            m.zones.insert(
+                zone,
+                Slot {
+                    app: e.app,
+                    launch: e.launch,
+                    title: e.title,
+                    launch_if_closed: e.launch_if_closed,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
+impl PresetMonitor {
+    /// The apps placed with a layout of `zone_count` zones: the others are kept aside.
+    pub fn placed(&self, zone_count: usize) -> impl Iterator<Item = (usize, &Slot)> {
+        self.zones
+            .iter()
+            .filter(move |(z, _)| (1..=zone_count).contains(*z))
+            .map(|(z, s)| (*z, s))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,11 +198,14 @@ impl Settings {
         };
         // Some editors, and PowerShell 5.1, start UTF-8 files with a byte order mark.
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-        let settings: Self = serde_json::from_str(text)
+        let mut settings: Self = serde_json::from_str(text)
             .map_err(|e| format!("{} is damaged: {e}", path.display()))?;
         settings
             .validate()
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        for p in &mut settings.presets {
+            p.migrate();
+        }
         Ok(settings)
     }
 
@@ -162,12 +246,29 @@ impl Settings {
         for f in lists.flatten().filter(|f| *f == id) {
             *f = new_id.clone();
         }
-        for e in self.presets.iter_mut().flat_map(|p| &mut p.entries) {
-            if e.layout == id {
-                e.layout = new_id.clone();
+        for m in self
+            .presets
+            .iter_mut()
+            .flat_map(|p| p.monitors.values_mut())
+        {
+            if m.layout == id {
+                m.layout = new_id.clone();
             }
         }
         Some(new_id)
+    }
+
+    /// The apps a preset places: those in the zones of the monitors it uses.
+    pub fn placed_apps(&self, preset: &Preset) -> usize {
+        preset
+            .monitors
+            .values()
+            .filter(|m| m.used)
+            .map(|m| {
+                let zones = self.layout(&m.layout).map_or(0, |l| l.zone_count());
+                m.placed(zones).count()
+            })
+            .sum()
     }
 
     pub fn preset(&self, name: &str) -> Option<&Preset> {
@@ -192,13 +293,38 @@ impl Settings {
         candidate
     }
 
-    /// Deletes a custom layout and removes it from the favorites.
+    /// Deletes a custom layout and removes it from the favorites. Presets that used it take the
+    /// monitor's first snap bar layout instead; apps in zones it lacks are kept aside.
     pub fn delete_layout(&mut self, id: &str) {
         self.layouts.retain(|l| l.id != id);
         self.favorites.retain(|f| f != id);
         for m in self.monitors.values_mut() {
             m.favorites.retain(|f| f != id);
         }
+        let users: Vec<(usize, String)> = self
+            .presets
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| {
+                p.monitors
+                    .iter()
+                    .filter(|(_, m)| m.layout == id)
+                    .map(move |(monitor, _)| (i, monitor.clone()))
+            })
+            .collect();
+        for (i, monitor) in users {
+            let fallback = self.first_layout(&monitor);
+            if let Some(m) = self.presets[i].monitors.get_mut(&monitor) {
+                m.layout = fallback;
+            }
+        }
+    }
+
+    /// The layout a monitor starts with in a preset: its first snap bar layout.
+    pub fn first_layout(&self, monitor_id: &str) -> String {
+        self.favorites(monitor_id)
+            .first()
+            .map_or_else(|| "columns-2".into(), |l| l.id.clone())
     }
 
     fn free_id(&self, name: &str) -> String {
@@ -333,19 +459,22 @@ mod tests {
                 ..Default::default()
             },
         );
-        s.presets.push(Preset {
-            name: "Work".into(),
-            entries: vec![Entry {
+        let mut work = Preset::named("Work".into());
+        work.monitors.insert(
+            "m".into(),
+            PresetMonitor {
+                used: true,
                 layout: "mine".into(),
                 ..Default::default()
-            }],
-        });
+            },
+        );
+        s.presets.push(work);
         assert_eq!(
             s.rename_layout("mine", "Main and side"),
             Some("main-and-side".into())
         );
         assert_eq!(s.monitor("m").favorites, ["main-and-side", "rows-2"]);
-        assert_eq!(s.presets[0].entries[0].layout, "main-and-side");
+        assert_eq!(s.presets[0].monitors["m"].layout, "main-and-side");
         assert_eq!(
             s.rename_layout("main-and-side", "Main and side"),
             Some("main-and-side".into())
@@ -358,6 +487,66 @@ mod tests {
         s.delete_layout("main-and-side");
         assert!(s.layouts.is_empty());
         assert_eq!(s.monitor("m").favorites, ["rows-2"]);
+        assert_eq!(
+            s.presets[0].monitors["m"].layout, "rows-2",
+            "the preset takes the monitor's first snap bar layout"
+        );
+    }
+
+    #[test]
+    fn presets_of_the_old_format_keep_every_app() {
+        let old = r#"{ "presets": [ { "name": "Work", "entries": [
+            { "app": "code.exe", "monitor": "a", "layout": "columns-3", "zone": "2-3", "launch_if_closed": true },
+            { "app": "chrome.exe", "monitor": "a", "layout": "columns-3", "zone": "2" },
+            { "app": "slack.exe", "monitor": "a", "layout": "rows-2", "zone": "1", "title": "Team" },
+            { "app": "mail.exe", "monitor": "b", "layout": "columns-2", "zone": "2" }
+        ] } ] }"#;
+        let s = Settings::load_from(&temp_file("old-presets.json", old)).unwrap();
+        let p = &s.presets[0];
+        let a = &p.monitors["a"];
+        assert!(a.used);
+        assert_eq!(a.layout, "columns-3", "the first entry's layout");
+        let apps: Vec<_> = a.zones.iter().map(|(z, s)| (*z, s.app.as_str())).collect();
+        assert_eq!(
+            apps,
+            [(1, "chrome.exe"), (2, "code.exe"), (3, "slack.exe")],
+            "a span starts at its first zone; a taken zone or another layout takes a free zone"
+        );
+        assert!(a.zones[&2].launch_if_closed);
+        assert_eq!(a.zones[&3].title, "Team");
+        assert_eq!(p.monitors["b"].zones[&2].app, "mail.exe");
+        assert_eq!(s.placed_apps(p), 4);
+
+        // Saved in the new format only, and read back the same.
+        let path = temp_file("migrated.json", "");
+        s.save_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("entries"));
+        assert_eq!(Settings::load_from(&path), Ok(s));
+    }
+
+    #[test]
+    fn apps_in_zones_the_layout_lacks_are_kept_aside() {
+        let mut s = Settings::default();
+        let mut p = Preset::named("Desk".into());
+        let slot = |app: &str| Slot {
+            app: app.into(),
+            ..Default::default()
+        };
+        p.monitors.insert(
+            "m".into(),
+            PresetMonitor {
+                used: true,
+                layout: "columns-2".into(),
+                zones: [(1, slot("a.exe")), (4, slot("b.exe"))].into(),
+                ..Default::default()
+            },
+        );
+        s.presets.push(p.clone());
+        assert_eq!(s.placed_apps(&p), 1);
+        p.monitors.get_mut("m").unwrap().layout = "columns-4".into();
+        assert_eq!(s.placed_apps(&p), 2);
+        p.monitors.get_mut("m").unwrap().used = false;
+        assert_eq!(s.placed_apps(&p), 0);
     }
 
     #[test]
@@ -365,10 +554,7 @@ mod tests {
         let mut s = Settings::default();
         assert_eq!(s.free_preset_name(" Work ", None), "Work");
         for name in ["Work", "Work 2"] {
-            s.presets.push(Preset {
-                name: name.into(),
-                ..Default::default()
-            });
+            s.presets.push(Preset::named(name.into()));
         }
         assert_eq!(s.free_preset_name("Work", None), "Work 3");
         assert_eq!(

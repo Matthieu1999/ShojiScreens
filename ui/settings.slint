@@ -6,45 +6,17 @@ export struct ZoneView { x: float, y: float, w: float, h: float, number: int, se
 export struct DividerView { id: int, vertical: bool, at: float, start: float, end: float }
 export struct LayoutItem { id: string, name: string, builtin: bool, zones: [Zone] }
 export struct MonitorItem { name: string, number: int, primary: bool, x: float, y: float, w: float, h: float }
-// One app of a preset. `monitor` and `layout` index the combo box lists, -1 when missing.
-// `problem`: 0 none, 1 monitor not connected, 2 layout deleted, 3 no zone chosen.
-export struct EntryView { app: string, title: string, monitor: int, layout: int, zones: [ZoneView], ratio: float, launch: bool, problem: int }
-
-// A layout whose zones are clicked to choose where an app goes. Shift+click extends to a span.
-component ZonePicker inherits Rectangle {
-    in property <[ZoneView]> zones;
-    in property <float> ratio: 16 / 9;
-    callback picked(int, bool);
-    height: self.width / self.ratio;
-    border-radius: 4px;
-    background: Palette.alternate-background;
-    for z in root.zones: Rectangle {
-        x: z.x * root.width + 1.5px;
-        y: z.y * root.height + 1.5px;
-        width: max(0px, z.w * root.width - 3px);
-        height: max(0px, z.h * root.height - 3px);
-        border-radius: 3px;
-        background: z.selected ? Palette.accent-background : Palette.control-background;
-        border-width: 1px;
-        border-color: Palette.border;
-        accessible-role: button;
-        accessible-label: @tr("Zone {}", z.number);
-        accessible-action-default => { root.picked(z.number - 1, false); }
-        Text {
-            text: z.number;
-            font-size: 11px;
-            color: z.selected ? Palette.accent-foreground : Palette.foreground;
-        }
-        TouchArea {
-            mouse-cursor: pointer;
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
-                    root.picked(z.number - 1, e.modifiers.shift);
-                }
-            }
-        }
-    }
-}
+export struct PresetItem { name: string, apps: int }
+// A zone of a monitor on the preset map, with the app it holds: `app` is empty for a free zone.
+export struct PresetZone { x: float, y: float, w: float, h: float, number: int, app: string, icon: image, selected: bool }
+// A monitor of the preset: where it sits on the map (connected ones only), its grid, its zones.
+// `position` and `total` place its grid in the order the arrows follow. `aside` names the apps
+// in zones this grid lacks.
+export struct PresetMonitorView { title: string, detail: string, connected: bool, x: float, y: float, w: float, h: float, ratio: float, used: bool, layout-name: string, favorite: bool, position: int, total: int, zones: [PresetZone], thumb: [Zone], aside: string, picker-open: bool }
+export struct AppChoice { name: string, detail: string, icon: image, selected: bool }
+export struct AssignedApp { name: string, icon: image, monitor: string, zone: int, aside: bool, launch: bool }
+// `kind`: 0 the monitor's snap bar layouts, 1 columns, 2 rows, 3 grids, 4 other built-ins, 5 the user's.
+export struct GridGroup { kind: int, grids: [LayoutItem] }
 
 // A layout drawn small, as in the snap bar.
 component Thumb inherits Rectangle {
@@ -207,12 +179,183 @@ component Title inherits Text {
     font-weight: 600;
 }
 
+// An app's own icon, or a plain square when it has none.
+component AppIcon inherits Rectangle {
+    in property <image> icon;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: root.icon.width > 0 ? transparent : Palette.control-background;
+    Image {
+        source: root.icon;
+        width: parent.width;
+        height: parent.height;
+    }
+}
+
+component AppRow inherits Rectangle {
+    in property <AppChoice> app;
+    callback clicked();
+    min-height: 44px;
+    border-radius: 6px;
+    background: root.app.selected ? Palette.selection-background : touch.has-hover ? Palette.control-background : transparent;
+    accessible-role: button;
+    accessible-label: root.app.detail != "" ? root.app.name + ", " + root.app.detail : root.app.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            AppIcon { icon: root.app.icon; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.app.name;
+                overflow: elide;
+            }
+            if root.app.detail != "": Hint {
+                text: root.app.detail;
+                wrap: no-wrap;
+                overflow: elide;
+            }
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A button with a large arrow: the standard button draws ‹ and › too small to see.
+component ArrowButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> label;
+    callback clicked();
+    width: 34px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: touch.pressed ? Palette.alternate-background : touch.has-hover ? Palette.border : Palette.control-background;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        text: root.glyph;
+        font-size: 22px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A monitor of a preset: whether the preset uses it, and its grid. The arrows try the grids in
+// turn, the monitor's snap bar layouts first; the grid itself opens the list of every grid.
+component PresetMonitorCard inherits Rectangle {
+    in property <PresetMonitorView> monitor;
+    callback set-used(bool);
+    callback cycle(int);
+    callback toggle-picker();
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.monitor.picker-open ? Palette.accent-background : Palette.border;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.monitor.title;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Hint { text: root.monitor.connected ? root.monitor.detail : @tr("Not connected: skipped when you activate."); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    text: root.monitor.used ? @tr("Used") : @tr("Not used");
+                    checked: root.monitor.used;
+                    accessible-label: @tr("Use {} in this preset", root.monitor.title);
+                    toggled => { root.set-used(self.checked); }
+                }
+            }
+        }
+        if root.monitor.used: HorizontalLayout {
+            spacing: 6px;
+            ArrowButton {
+                glyph: "‹";
+                label: @tr("Previous grid on {}", root.monitor.title);
+                clicked => { root.cycle(-1); }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 52px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: root.monitor.picker-open ? Palette.accent-background : Palette.border;
+                background: grid-touch.has-hover ? Palette.control-background : Palette.background;
+                accessible-role: button;
+                accessible-label: @tr("Grid on {}: {}. Show every grid", root.monitor.title, root.monitor.layout-name);
+                accessible-action-default => { root.toggle-picker(); }
+                HorizontalLayout {
+                    padding: 6px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        Thumb {
+                            zones: root.monitor.thumb;
+                            ratio: root.monitor.ratio;
+                            width: min(64px, 38px * root.monitor.ratio);
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.monitor.layout-name;
+                            overflow: elide;
+                        }
+                        Hint {
+                            text: root.monitor.favorite ? @tr("Favorite · {} of {}", root.monitor.position, root.monitor.total) : @tr("{} of {}", root.monitor.position, root.monitor.total);
+                            wrap: no-wrap;
+                        }
+                    }
+                }
+                grid-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-picker(); }
+                }
+            }
+            ArrowButton {
+                glyph: "›";
+                label: @tr("Next grid on {}", root.monitor.title);
+                clicked => { root.cycle(1); }
+            }
+        }
+        if root.monitor.used && root.monitor.aside != "": Text {
+            text: @tr("{} kept aside: this grid has fewer zones.", root.monitor.aside);
+            color: #e8a33d;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component SettingsWindow inherits Window {
     // The app finds an open settings window by this title, in either language: see ui.rs.
     title: @tr("ShojiScreens Settings");
     icon: @image-url("../assets/shojiscreens.png");
-    preferred-width: 1000px;
-    preferred-height: 680px;
+    preferred-width: 1100px;
+    preferred-height: 720px;
     min-width: 780px;
     min-height: 540px;
     background: Palette.background;
@@ -276,27 +419,60 @@ export component SettingsWindow inherits Window {
     callback install-update();
     callback open-release-page();
 
-    // Presets
-    in property <[string]> presets;
+    // Presets. Monitors are indices in `preset-monitors`; zones are numbers, from 1.
+    in property <[PresetItem]> preset-items;
     in property <int> selected-preset: -1;
     in-out property <string> preset-name;
-    in property <[EntryView]> entries;
-    in property <[string]> monitor-names;
-    in property <[string]> open-windows;
+    in property <[PresetMonitorView]> preset-monitors;
+    // How many monitors the preset uses, and how many apps it places.
+    in property <int> preset-used;
+    in property <int> preset-apps;
+    in property <[AssignedApp]> assigned-apps;
     callback select-preset(int);
     callback new-preset();
+    callback capture-preset();
+    callback duplicate-preset();
     callback delete-preset();
     callback rename-preset(string);
     callback activate-preset();
-    callback add-open-window(int);
-    callback add-program();
-    callback refresh-open-windows();
-    callback set-entry-title(int, string);
-    callback set-entry-launch(int, bool);
-    callback set-entry-monitor(int, int);
-    callback set-entry-layout(int, int);
-    callback set-entry-zone(int, int, bool);
-    callback remove-entry(int);
+    callback copy-preset-command();
+    callback set-monitor-used(int, bool);
+    callback cycle-grid(int, int);
+    callback show-assigned(int);
+    // The grid list of one monitor.
+    in property <bool> picker-open;
+    in property <string> picker-monitor;
+    in property <float> picker-ratio: 16 / 9;
+    in property <string> picker-current;
+    in property <[GridGroup]> grid-groups;
+    in-out property <string> grid-query;
+    callback toggle-grid-picker(int);
+    callback close-grid-picker();
+    callback search-grids(string);
+    callback pick-grid(string);
+    // The zone being given an app.
+    in property <bool> zone-open;
+    in property <int> zone-number;
+    in property <string> zone-monitor;
+    in property <bool> zone-filled;
+    in-out property <string> zone-filter;
+    in-out property <bool> zone-launch;
+    in-out property <string> app-query;
+    in property <[AppChoice]> open-apps;
+    in property <[AppChoice]> other-apps;
+    callback pick-zone(int, int);
+    callback close-zone();
+    callback search-apps(string);
+    // From `open-apps` (false) or `other-apps` (true).
+    callback assign-app(bool, int);
+    callback browse-program();
+    callback set-zone-filter(string);
+    callback set-zone-launch(bool);
+    callback clear-zone();
+    // A short message at the bottom of the window: 0 none, 1 activating, 2 activated,
+    // 3 activation problems, 4 command copied, 5 windows captured, 6 nothing to capture.
+    in property <int> notice;
+    in property <string> notice-text;
 
     VerticalLayout {
         TabWidget {
@@ -629,161 +805,425 @@ export component SettingsWindow inherits Window {
                 Page {
                     HorizontalBox {
                         VerticalBox {
-                            width: 240px;
+                            width: 200px;
+                            Text {
+                                text: @tr("Presets");
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: Palette.alternate-foreground;
+                            }
                             ListView {
                                 vertical-stretch: 1;
-                                for p[i] in root.presets: Rectangle {
+                                for p[i] in root.preset-items: Rectangle {
                                     height: 40px;
                                     border-radius: 6px;
                                     background: i == root.selected-preset ? Palette.selection-background : transparent;
                                     accessible-role: list-item;
-                                    accessible-label: p;
+                                    accessible-label: p.name;
                                     accessible-item-selected: i == root.selected-preset;
                                     accessible-action-default => { root.select-preset(i); }
-                                    Text {
-                                        x: 12px;
-                                        text: p;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 8px;
+                                        Text {
+                                            text: p.name;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                            font-weight: i == root.selected-preset ? 600 : 400;
+                                        }
+                                        if p.apps > 0: Text {
+                                            text: @tr("{n} app" | "{n} apps" % p.apps);
+                                            vertical-alignment: center;
+                                            font-size: 12px;
+                                            color: Palette.alternate-foreground;
+                                        }
                                     }
                                     TouchArea {
                                         clicked => { root.select-preset(i); }
                                     }
                                 }
                             }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                Button {
-                                    text: @tr("New preset");
-                                    clicked => { root.new-preset(); }
-                                }
-                                Button {
-                                    text: @tr("Delete");
-                                    enabled: root.selected-preset >= 0;
-                                    clicked => { root.delete-preset(); }
-                                }
+                            Button {
+                                text: @tr("New preset");
+                                clicked => { root.new-preset(); }
                             }
+                            Button {
+                                text: @tr("Capture my windows");
+                                clicked => { root.capture-preset(); }
+                            }
+                            Hint { text: @tr("Capture makes a preset from where your windows are now."); }
                         }
                         if root.selected-preset < 0: VerticalBox {
                             horizontal-stretch: 1;
                             alignment: center;
                             Hint {
                                 horizontal-alignment: center;
-                                text: @tr("A preset puts your apps in their zones in one go. Create one to start.");
+                                text: @tr("A preset puts your apps in their zones in one go. Create one, or capture your windows, to start.");
                             }
                         }
-                        if root.selected-preset >= 0: VerticalBox {
+                        if root.selected-preset >= 0: preset-scroll := ScrollView {
                             horizontal-stretch: 1;
-                            HorizontalLayout {
-                                spacing: 8px;
+                            // The grid list opens at the bottom: bring it into view.
+                            changed content-height => {
+                                if root.picker-open {
+                                    self.content-y = min(0px, self.visible-height - self.content-height);
+                                }
+                            }
+                            VerticalLayout {
+                                width: preset-scroll.visible-width;
+                                padding-right: 8px;
+                                spacing: 12px;
                                 LineEdit {
                                     text <=> root.preset-name;
-                                    horizontal-stretch: 1;
                                     accessible-label: @tr("Preset name");
                                     edited(text) => { root.rename-preset(text); }
                                 }
-                                Button {
-                                    text: @tr("Activate now");
-                                    primary: true;
-                                    enabled: root.entries.length > 0;
-                                    clicked => { root.activate-preset(); }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button {
+                                        text: @tr("Activate");
+                                        primary: true;
+                                        enabled: root.preset-apps > 0;
+                                        clicked => { root.activate-preset(); }
+                                    }
+                                    Button {
+                                        text: @tr("Copy command");
+                                        clicked => { root.copy-preset-command(); }
+                                    }
+                                    Button {
+                                        text: @tr("Duplicate");
+                                        clicked => { root.duplicate-preset(); }
+                                    }
+                                    Button {
+                                        text: @tr("Delete");
+                                        clicked => { root.delete-preset(); }
+                                    }
                                 }
-                            }
-                            Hint { text: @tr("Open windows are placed, the most recently used first. Apps marked \"Launch if not running\" are started, then placed when their window appears. Click a zone to choose it; Shift+click to cover several. Command line: shojiscreens preset \"{}\"", root.preset-name); }
-                            ListView {
-                                vertical-stretch: 1;
-                                for e[i] in root.entries: Rectangle {
-                                    height: 120px;
-                                    VerticalLayout {
-                                        padding: 8px;
-                                        spacing: 6px;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            Text {
-                                                text: e.app;
-                                                font-weight: 600;
-                                                vertical-alignment: center;
-                                                min-width: 120px;
-                                            }
-                                            LineEdit {
-                                                text: e.title;
-                                                placeholder-text: @tr("Window title contains (optional)");
-                                                horizontal-stretch: 1;
-                                                accessible-label: @tr("Window title filter for {}", e.app);
-                                                edited(text) => { root.set-entry-title(i, text); }
-                                            }
-                                            CheckBox {
-                                                text: @tr("Launch if not running");
-                                                checked: e.launch;
-                                                toggled => { root.set-entry-launch(i, self.checked); }
-                                            }
-                                            Button {
-                                                text: @tr("Remove");
-                                                clicked => { root.remove-entry(i); }
-                                            }
-                                        }
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                ComboBox {
-                                                    model: root.monitor-names;
-                                                    current-index: e.monitor;
-                                                    width: 200px;
-                                                    selected => { root.set-entry-monitor(i, self.current-index); }
+                                Hint {
+                                    text: root.preset-used == 0 ? @tr("Turn on at least one monitor below.")
+                                        : root.preset-apps == 0 ? @tr("Pick a grid for each monitor you use, then click a zone to put an app in it.")
+                                        : @tr("Activate places each app in its zone. Try other grids with the arrows under each monitor: the map follows.");
+                                }
+                                Rectangle {
+                                    height: map.height + 24px;
+                                    background: Palette.alternate-background;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.border;
+                                    map := Rectangle {
+                                        width: min(parent.width - 24px, 720px);
+                                        height: self.width / root.arrangement-ratio;
+                                        x: (parent.width - self.width) / 2;
+                                        y: 12px;
+                                        for m[mi] in root.preset-monitors: Rectangle {
+                                            x: m.x * map.width + 4px;
+                                            y: m.y * map.height + 4px;
+                                            width: max(0px, m.w * map.width - 8px);
+                                            height: max(0px, m.h * map.height - 8px);
+                                            visible: m.connected;
+                                            border-radius: 8px;
+                                            border-width: m.picker-open ? 2px : 1px;
+                                            border-color: m.picker-open ? Palette.accent-background : Palette.border;
+                                            background: m.used ? Palette.background : Palette.alternate-background;
+                                            for z in m.zones: Rectangle {
+                                                x: z.x * parent.width + 4px;
+                                                y: z.y * parent.height + 4px;
+                                                width: max(0px, z.w * parent.width - 8px);
+                                                height: max(0px, z.h * parent.height - 8px);
+                                                border-radius: 6px;
+                                                border-width: z.selected ? 2px : 1px;
+                                                border-color: z.selected ? Palette.accent-background : Palette.border;
+                                                background: z.selected ? Palette.selection-background : zone-touch.has-hover ? Palette.control-background : z.app != "" ? Palette.alternate-background : transparent;
+                                                accessible-role: button;
+                                                accessible-label: z.app != "" ? @tr("Zone {} on {}: {}", z.number, m.title, z.app) : @tr("Zone {} on {}: empty", z.number, m.title);
+                                                accessible-action-default => { root.pick-zone(mi, z.number); }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    padding: 4px;
+                                                    spacing: 3px;
+                                                    Text {
+                                                        text: z.number;
+                                                        font-size: 11px;
+                                                        color: Palette.alternate-foreground;
+                                                        horizontal-alignment: center;
+                                                    }
+                                                    if z.app != "": HorizontalLayout {
+                                                        alignment: center;
+                                                        AppIcon { icon: z.icon; }
+                                                    }
+                                                    if z.app != "": Text {
+                                                        text: z.app;
+                                                        font-size: 12px;
+                                                        horizontal-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                    if z.app == "": Text {
+                                                        text: @tr("+ App");
+                                                        font-size: 12px;
+                                                        color: Palette.alternate-foreground;
+                                                        horizontal-alignment: center;
+                                                    }
+                                                }
+                                                zone-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.pick-zone(mi, z.number); }
                                                 }
                                             }
-                                            VerticalLayout {
+                                            if !m.used: VerticalLayout {
                                                 alignment: center;
-                                                ComboBox {
-                                                    model: root.layout-names;
-                                                    current-index: e.layout;
-                                                    width: 200px;
-                                                    selected => { root.set-entry-layout(i, self.current-index); }
+                                                padding: 8px;
+                                                spacing: 8px;
+                                                Text {
+                                                    text: @tr("{}: windows stay where they are", m.title);
+                                                    font-size: 12px;
+                                                    color: Palette.alternate-foreground;
+                                                    horizontal-alignment: center;
+                                                    wrap: word-wrap;
                                                 }
-                                            }
-                                            ZonePicker {
-                                                zones: e.zones;
-                                                ratio: e.ratio;
-                                                width: min(220px, 64px * e.ratio);
-                                                picked(z, extend) => { root.set-entry-zone(i, z, extend); }
-                                            }
-                                            Text {
-                                                text: e.problem == 1 ? @tr("This monitor is not connected.")
-                                                    : e.problem == 2 ? @tr("This layout no longer exists.")
-                                                    : e.problem == 3 ? @tr("Choose a zone.") : "";
-                                                color: #e8a33d;
-                                                vertical-alignment: center;
-                                                wrap: word-wrap;
-                                                horizontal-stretch: 1;
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    Button {
+                                                        text: @tr("Use this monitor");
+                                                        clicked => { root.set-monitor-used(mi, true); }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                }
+                                if preset-scroll.visible-width >= 700px: HorizontalLayout {
+                                    spacing: 12px;
+                                    for m[mi] in root.preset-monitors: PresetMonitorCard {
+                                        monitor: m;
+                                        set-used(on) => { root.set-monitor-used(mi, on); }
+                                        cycle(step) => { root.cycle-grid(mi, step); }
+                                        toggle-picker => { root.toggle-grid-picker(mi); }
+                                    }
+                                }
+                                if preset-scroll.visible-width < 700px: VerticalLayout {
+                                    spacing: 12px;
+                                    for m[mi] in root.preset-monitors: PresetMonitorCard {
+                                        monitor: m;
+                                        set-used(on) => { root.set-monitor-used(mi, on); }
+                                        cycle(step) => { root.cycle-grid(mi, step); }
+                                        toggle-picker => { root.toggle-grid-picker(mi); }
+                                    }
+                                }
+                                if root.picker-open: Rectangle {
+                                    background: Palette.alternate-background;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.accent-background;
+                                    VerticalLayout {
+                                        padding: 14px;
+                                        spacing: 10px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Text {
+                                                text: @tr("Grids for {}", root.picker-monitor);
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                                horizontal-stretch: 1;
+                                                overflow: elide;
+                                            }
+                                            LineEdit {
+                                                width: 200px;
+                                                text <=> root.grid-query;
+                                                placeholder-text: @tr("Search grids");
+                                                accessible-label: @tr("Search grids");
+                                                edited(text) => { root.search-grids(text); }
+                                            }
+                                            Button {
+                                                text: "×";
+                                                accessible-label: @tr("Close the grid list");
+                                                clicked => { root.close-grid-picker(); }
+                                            }
+                                        }
+                                        grid-scroll := ScrollView {
+                                            height: 270px;
+                                            VerticalLayout {
+                                                width: grid-scroll.visible-width;
+                                                padding-right: 8px;
+                                                spacing: 10px;
+                                                alignment: start;
+                                                for g in root.grid-groups: VerticalLayout {
+                                                    spacing: 6px;
+                                                    Text {
+                                                        text: g.kind == 0 ? @tr("Favorites on this monitor")
+                                                            : g.kind == 1 ? @tr("Columns")
+                                                            : g.kind == 2 ? @tr("Rows")
+                                                            : g.kind == 3 ? @tr("Grids")
+                                                            : g.kind == 4 ? @tr("Other layouts")
+                                                            : @tr("Your layouts");
+                                                        font-size: 12px;
+                                                        font-weight: 600;
+                                                        color: Palette.alternate-foreground;
+                                                    }
+                                                    cells := Rectangle {
+                                                        property <int> columns: max(1, floor(self.width / 124px));
+                                                        height: ceil(g.grids.length / self.columns) * 96px;
+                                                        for l[i] in g.grids: Rectangle {
+                                                            x: mod(i, cells.columns) * 124px;
+                                                            y: floor(i / cells.columns) * 96px;
+                                                            width: 116px;
+                                                            height: 88px;
+                                                            border-radius: 6px;
+                                                            border-width: l.id == root.picker-current ? 2px : 1px;
+                                                            border-color: l.id == root.picker-current ? Palette.accent-background : choice-touch.has-hover ? Palette.foreground : Palette.border;
+                                                            background: Palette.background;
+                                                            accessible-role: button;
+                                                            accessible-label: l.name;
+                                                            accessible-item-selected: l.id == root.picker-current;
+                                                            accessible-action-default => { root.pick-grid(l.id); }
+                                                            VerticalLayout {
+                                                                padding: 6px;
+                                                                spacing: 4px;
+                                                                alignment: center;
+                                                                HorizontalLayout {
+                                                                    alignment: center;
+                                                                    Thumb {
+                                                                        zones: l.zones;
+                                                                        ratio: root.picker-ratio;
+                                                                        width: min(104px, 54px * root.picker-ratio);
+                                                                    }
+                                                                }
+                                                                Text {
+                                                                    text: l.name;
+                                                                    font-size: 11px;
+                                                                    horizontal-alignment: center;
+                                                                    overflow: elide;
+                                                                }
+                                                            }
+                                                            choice-touch := TouchArea {
+                                                                mouse-cursor: pointer;
+                                                                clicked => { root.pick-grid(l.id); }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if root.grid-groups.length == 0: Hint { text: @tr("No grid matches."); }
+                                            }
+                                        }
+                                        Hint { text: @tr("Favorites are this monitor's snap bar grids, from the Monitors tab. New grids are made in the Layouts tab."); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.selected-preset >= 0: VerticalBox {
+                            width: 280px;
+                            if !root.zone-open: VerticalLayout {
+                                spacing: 8px;
+                                vertical-stretch: 1;
+                                Title { text: @tr("Apps in this preset"); }
+                                Hint { text: @tr("Click a zone on a monitor to choose the app that goes there."); }
+                                assigned-scroll := ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        width: assigned-scroll.visible-width;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        for a[i] in root.assigned-apps: AppRow {
+                                            opacity: a.aside ? 0.55 : 1;
+                                            app: {
+                                                name: a.name,
+                                                icon: a.icon,
+                                                detail: a.aside ? @tr("Zone {} · {} · not in this grid", a.zone, a.monitor)
+                                                    : a.launch ? @tr("Zone {} · {} · started if closed", a.zone, a.monitor)
+                                                    : @tr("Zone {} · {}", a.zone, a.monitor),
+                                            };
+                                            clicked => { root.show-assigned(i); }
+                                        }
+                                        if root.assigned-apps.length == 0: Hint { text: @tr("No app yet."); }
+                                    }
+                                }
+                            }
+                            if root.zone-open: VerticalLayout {
+                                spacing: 8px;
+                                vertical-stretch: 1;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Title {
+                                        text: @tr("Zone {} · {}", root.zone-number, root.zone-monitor);
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Button {
+                                        text: "×";
+                                        accessible-label: @tr("Close the zone");
+                                        clicked => { root.close-zone(); }
+                                    }
+                                }
+                                LineEdit {
+                                    text <=> root.app-query;
+                                    placeholder-text: @tr("Search apps");
+                                    accessible-label: @tr("Search apps");
+                                    edited(text) => { root.search-apps(text); }
+                                }
+                                apps-scroll := ScrollView {
+                                    vertical-stretch: 1;
+                                    VerticalLayout {
+                                        width: apps-scroll.visible-width;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text {
+                                            text: @tr("Open now");
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: Palette.alternate-foreground;
+                                        }
+                                        for a[i] in root.open-apps: AppRow {
+                                            app: a;
+                                            clicked => { root.assign-app(false, i); }
+                                        }
+                                        if root.open-apps.length == 0: Hint { text: @tr("No open app matches."); }
+                                        Text {
+                                            text: @tr("Other programs");
+                                            font-size: 12px;
+                                            font-weight: 600;
+                                            color: Palette.alternate-foreground;
+                                        }
+                                        for a[i] in root.other-apps: AppRow {
+                                            app: a;
+                                            clicked => { root.assign-app(true, i); }
+                                        }
+                                        if root.other-apps.length == 0: Hint { text: @tr("Programs from your presets show here."); }
+                                    }
+                                }
+                                Button {
+                                    text: @tr("Browse for a program…");
+                                    clicked => { root.browse-program(); }
+                                }
+                                if root.zone-filled: VerticalLayout {
+                                    vertical-stretch: 0;
+                                    spacing: 8px;
                                     Rectangle {
-                                        y: parent.height - 1px;
                                         height: 1px;
                                         background: Palette.border;
                                     }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                open := ComboBox {
-                                    model: root.open-windows;
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: @tr("Add this app");
-                                    enabled: root.open-windows.length > 0;
-                                    clicked => { root.add-open-window(open.current-index); }
-                                }
-                                Button {
-                                    text: @tr("Refresh");
-                                    clicked => { root.refresh-open-windows(); }
-                                }
-                                Button {
-                                    text: @tr("Add a program…");
-                                    clicked => { root.add-program(); }
+                                    Text {
+                                        text: @tr("Only windows whose title contains");
+                                        font-size: 12px;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    LineEdit {
+                                        text <=> root.zone-filter;
+                                        placeholder-text: @tr("Optional");
+                                        accessible-label: @tr("Only windows whose title contains");
+                                        edited(text) => { root.set-zone-filter(text); }
+                                    }
+                                    CheckBox {
+                                        text: @tr("Start it if it isn't open");
+                                        checked <=> root.zone-launch;
+                                        toggled => { root.set-zone-launch(self.checked); }
+                                    }
+                                    Button {
+                                        text: @tr("Empty this zone");
+                                        clicked => { root.clear-zone(); }
+                                    }
                                 }
                             }
                         }
@@ -963,9 +1403,10 @@ export component SettingsWindow inherits Window {
                             HelpCard {
                                 number: 4;
                                 heading: @tr("Place several apps at once");
-                                Bullet { text: @tr("In Presets, list apps with their monitor, layout and zone."); }
+                                Bullet { text: @tr("In Presets, choose the monitors a preset arranges and a grid for each, then click a zone to choose its app. A zone holds one window."); }
+                                Bullet { text: @tr("Or arrange your windows with the snap bar, then click Capture my windows: the preset is made from where they are."); }
                                 Bullet { text: @tr("Activate a preset here or from the tray icon menu. Open windows are placed, the most recently used first."); }
-                                Bullet { text: @tr("Apps marked \"Launch if not running\" are started first."); }
+                                Bullet { text: @tr("Apps marked \"Start it if it isn't open\" are started first."); }
                             }
                             HelpCard {
                                 number: 5;
@@ -1010,6 +1451,33 @@ export component SettingsWindow inherits Window {
                 color: white;
                 overflow: elide;
             }
+        }
+    }
+
+    if root.notice != 0: Rectangle {
+        property <string> message: root.notice == 1 ? @tr("Activating \"{}\"…", root.notice-text)
+            : root.notice == 2 ? @tr("\"{}\" activated.", root.notice-text)
+            : root.notice == 3 ? @tr("Some apps were not placed: {}", root.notice-text)
+            : root.notice == 4 ? @tr("Copied: {}", root.notice-text)
+            : root.notice == 5 ? @tr("Windows captured: {}. Check the zones, then rename the preset.", root.notice-text)
+            : @tr("No window fills a zone. Place your windows with the snap bar, then capture again.");
+        width: min(root.width - 48px, message-text.preferred-width + 32px);
+        height: message-text.preferred-height + 20px;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 48px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Palette.border;
+        background: Palette.alternate-background;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000060;
+        message-text := Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: parent.message;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            accessible-role: text;
         }
     }
 }

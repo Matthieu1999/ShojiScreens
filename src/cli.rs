@@ -227,7 +227,7 @@ fn list(as_json: bool) -> Result<(), String> {
     if !settings.presets.is_empty() {
         println!("\nPresets");
         for p in &settings.presets {
-            println!("  {:<26} {} apps", p.name, p.entries.len());
+            println!("  {:<26} {} apps", p.name, settings.placed_apps(p));
         }
     }
     Ok(())

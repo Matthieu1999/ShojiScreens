@@ -4,13 +4,17 @@
 slint::include_modules!();
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, SharedPixelBuffer, SharedString, Timer, TimerMode,
+    VecModel,
+};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
@@ -22,9 +26,10 @@ use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::apps::{self, AppWindow};
 use crate::i18n::{self, tr};
-use crate::layout::{self, Dir, Divider, Layout};
+use crate::layout::{self, Dir, Divider, Layout, Part, Split};
 use crate::monitors::{self, Monitor};
-use crate::settings::{Entry, MonitorSettings, Preset, Settings};
+use crate::presets;
+use crate::settings::{MonitorSettings, Preset, PresetMonitor, Settings, Slot};
 use crate::system;
 use crate::update;
 
@@ -43,10 +48,7 @@ struct State {
     zones_model: Rc<VecModel<ZoneView>>,
     dividers_model: Rc<VecModel<DividerView>>,
     preset: Option<usize>,
-    /// Open app windows, offered as apps to add to a preset.
-    open: Vec<AppWindow>,
-    // Updated in place, so a title being typed keeps its caret.
-    entries_model: Rc<VecModel<EntryView>>,
+    presets: PresetsTab,
 }
 
 /// The open settings window, found by its title in either interface language.
@@ -91,6 +93,10 @@ pub fn run() -> ExitCode {
 }
 
 fn open(settings: Settings) -> Result<(), slint::PlatformError> {
+    // App names and icons come from the Windows shell, which needs COM on this thread.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
     let ui = SettingsWindow::new()?;
     // After the window exists, as Slint requires; Windows display language, not its formats.
     let _ = slint::select_bundled_translation(i18n::code());
@@ -105,14 +111,12 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
         dividers: Vec::new(),
         zones_model: Rc::new(VecModel::default()),
         dividers_model: Rc::new(VecModel::default()),
-        open: apps::windows(),
-        entries_model: Rc::new(VecModel::default()),
+        presets: PresetsTab::default(),
     }));
     {
         let s = state.borrow();
         ui.set_editor_zones(ModelRc::from(s.zones_model.clone()));
         ui.set_editor_dividers(ModelRc::from(s.dividers_model.clone()));
-        ui.set_entries(ModelRc::from(s.entries_model.clone()));
     }
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     show_all(&ui, &mut state.borrow_mut());
@@ -399,19 +403,44 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
 
     on!(on_select_preset, |ui, s, i| {
         s.preset = Some(i as usize);
+        s.presets.reset();
         show_presets(ui, s);
         show_preset_name(ui, s);
     });
     on!(on_new_preset, |ui, s| {
-        let name = s.settings.free_preset_name(tr("New preset"), None);
-        s.settings.presets.push(Preset {
-            name,
-            entries: Vec::new(),
-        });
-        s.preset = Some(s.settings.presets.len() - 1);
-        save(ui, s);
-        show_presets(ui, s);
-        show_preset_name(ui, s);
+        let mut preset = Preset::named(s.settings.free_preset_name(tr("New preset"), None));
+        // The main monitor is used from the start, with its first snap bar layout.
+        if let Some(m) = s.monitors.iter().find(|m| m.primary) {
+            let monitor = PresetMonitor {
+                name: m.name.clone(),
+                used: true,
+                layout: s.settings.first_layout(&m.id),
+                ..Default::default()
+            };
+            preset.monitors.insert(m.id.clone(), monitor);
+        }
+        add_preset(ui, s, preset);
+    });
+    on!(on_capture_preset, |ui, s| {
+        let monitors = presets::capture(&s.settings);
+        let windows: usize = monitors.values().map(|m| m.zones.len()).sum();
+        if windows == 0 {
+            notify(ui, NOTICE_NOTHING_CAPTURED, String::new());
+            return;
+        }
+        let mut preset = Preset::named(s.settings.free_preset_name(tr("My setup"), None));
+        preset.monitors = monitors;
+        add_preset(ui, s, preset);
+        notify(ui, NOTICE_CAPTURED, windows.to_string());
+    });
+    on!(on_duplicate_preset, |ui, s| {
+        let Some(mut copy) = s.current_preset().cloned() else {
+            return;
+        };
+        copy.name = s
+            .settings
+            .free_preset_name(&format!("{} ({})", copy.name, tr("copy")), None);
+        add_preset(ui, s, copy);
     });
     on!(on_delete_preset, |ui, s| {
         if let Some(i) = s.preset.filter(|&i| i < s.settings.presets.len()) {
@@ -419,6 +448,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
             let left = s.settings.presets.len();
             s.preset = (left > 0).then(|| i.min(left - 1));
         }
+        s.presets.reset();
         save(ui, s);
         show_presets(ui, s);
         show_preset_name(ui, s);
@@ -435,112 +465,159 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         // Not the name field itself: the caret stays where the user is typing.
         show_presets(ui, s);
     });
-    on!(on_activate_preset, |_ui, s| {
-        // In its own process: launched apps can take seconds to appear.
-        if let (Some(p), Ok(exe)) = (s.current_preset(), std::env::current_exe()) {
-            let _ = std::process::Command::new(exe)
-                .args(["preset", &p.name])
-                .spawn();
+    {
+        let (weak, state) = (ui.as_weak(), state.clone());
+        ui.on_activate_preset(move || {
+            let name = state
+                .try_borrow()
+                .ok()
+                .and_then(|s| Some(s.current_preset()?.name.clone()));
+            let (Some(name), Some(ui)) = (name, weak.upgrade()) else {
+                return;
+            };
+            notify(&ui, NOTICE_ACTIVATING, name.clone());
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let result = activate_elsewhere(&name);
+                let _ = weak.upgrade_in_event_loop(move |ui| match result {
+                    Ok(()) => notify(&ui, NOTICE_ACTIVATED, name),
+                    Err(e) => notify(&ui, NOTICE_PROBLEMS, e),
+                });
+            });
+        });
+    }
+    on!(on_copy_preset_command, |ui, s| {
+        let Some(p) = s.current_preset() else { return };
+        let command = format!("shojiscreens preset \"{}\"", p.name);
+        match system::copy_text(&command) {
+            Ok(()) => notify(ui, NOTICE_COPIED, command),
+            Err(e) => ui.set_error(e.into()),
         }
     });
-    on!(on_refresh_open_windows, |ui, s| {
-        s.open = apps::windows();
-        show_presets(ui, s);
-    });
-    on!(on_add_open_window, |ui, s, i| {
-        let Some(window) = s.open.get(i as usize).cloned() else {
+    on!(on_set_monitor_used, |ui, s, i, on| {
+        let Some(id) = s.presets.monitors.get(i as usize).cloned() else {
             return;
         };
-        let handle = unsafe { MonitorFromWindow(window.hwnd, MONITOR_DEFAULTTONEAREST) };
-        let monitor = s
-            .monitors
-            .iter()
-            .find(|m| m.handle == handle)
-            .map(|m| m.id.clone());
-        s.add_entry(window.exe, window.launch, monitor);
+        if let Some(m) = s.preset_monitor_mut(&id) {
+            m.used = on;
+        }
+        if !on {
+            if s.presets.zone.as_ref().is_some_and(|(z, _)| *z == id) {
+                s.presets.zone = None;
+                show_zone(ui, s);
+            }
+            if s.presets.picker.as_ref() == Some(&id) {
+                s.presets.picker = None;
+            }
+        }
         save(ui, s);
-        show_entries(ui, s);
+        show_presets(ui, s);
+    });
+    on!(on_cycle_grid, |ui, s, i, step| {
+        let Some(id) = s.presets.monitors.get(i as usize).cloned() else {
+            return;
+        };
+        let order = grid_order(&s.settings, &id);
+        let current = s.preset_monitor_mut(&id).map(|m| m.layout.clone());
+        let at = order
+            .iter()
+            .position(|l| Some(l) == current.as_ref())
+            .unwrap_or(0) as i32;
+        let next = order[(at + step).rem_euclid(order.len() as i32) as usize].clone();
+        set_grid(ui, s, &id, next);
+    });
+    on!(on_toggle_grid_picker, |ui, s, i| {
+        let id = s.presets.monitors.get(i as usize).cloned();
+        s.presets.picker = if s.presets.picker == id { None } else { id };
+        s.presets.grid_query.clear();
+        ui.set_grid_query(SharedString::new());
+        show_preset(ui, s);
+    });
+    on!(on_close_grid_picker, |ui, s| {
+        s.presets.picker = None;
+        show_preset(ui, s);
+    });
+    on!(on_search_grids, |ui, s, query| {
+        s.presets.grid_query = query.to_string();
+        show_picker(ui, s);
+    });
+    on!(on_pick_grid, |ui, s, layout| {
+        let Some(id) = s.presets.picker.take() else {
+            return;
+        };
+        set_grid(ui, s, &id, layout.to_string());
+    });
+    on!(on_pick_zone, |ui, s, i, zone| {
+        if let Some(id) = s.presets.monitors.get(i as usize).cloned() {
+            open_zone(ui, s, id, zone as usize);
+        }
+    });
+    on!(on_show_assigned, |ui, s, i| {
+        // An app kept aside has no zone on the map to open.
+        if let Some((id, zone, false)) = s.presets.assigned.get(i as usize).cloned() {
+            open_zone(ui, s, id, zone);
+        }
+    });
+    on!(on_close_zone, |ui, s| {
+        s.presets.zone = None;
+        show_preset(ui, s);
+        show_zone(ui, s);
+    });
+    on!(on_search_apps, |ui, s, query| {
+        s.presets.app_query = query.to_string();
+        show_apps(ui, s);
+    });
+    on!(on_assign_app, |ui, s, other, i| {
+        let list = if other {
+            &s.presets.others
+        } else {
+            &s.presets.open
+        };
+        // An app with no open window is started, unless the user unticks it.
+        if let Some(app) = list.get(i as usize).cloned() {
+            assign(ui, s, &app, other);
+        }
     });
     {
         // The file dialog runs its own message loop: open it before taking the state.
         let (weak, state) = (ui.as_weak(), state.clone());
-        ui.on_add_program(move || {
+        ui.on_browse_program(move || {
             let Some(path) = pick_program() else { return };
             with(&weak, &state, |ui, s| {
-                s.add_entry(apps::file_name(&path).to_lowercase(), path.clone(), None);
-                save(ui, s);
-                show_entries(ui, s);
+                let exe = apps::file_name(&path).to_lowercase();
+                let app = App {
+                    name: apps::display_name(&path, &exe),
+                    exe,
+                    launch: path.clone(),
+                };
+                s.presets.browsed.push(app.clone());
+                assign(ui, s, &app, true);
             });
         });
     }
-    on!(on_set_entry_title, |ui, s, i, title| {
-        if let Some(e) = s.entry_mut(i) {
-            e.title = title.to_string();
+    on!(on_set_zone_filter, |ui, s, title| {
+        if let Some(slot) = s.zone_slot_mut() {
+            slot.title = title.to_string();
         }
         // No refresh: the field being typed in already shows it.
         save(ui, s);
     });
-    on!(on_set_entry_launch, |ui, s, i, on| {
-        if let Some(e) = s.entry_mut(i) {
-            e.launch_if_closed = on;
+    on!(on_set_zone_launch, |ui, s, on| {
+        if let Some(slot) = s.zone_slot_mut() {
+            slot.launch_if_closed = on;
         }
         save(ui, s);
-        show_entries(ui, s);
+        show_preset(ui, s);
     });
-    on!(on_set_entry_monitor, |ui, s, i, m| {
-        let Some(id) = s.monitors.get(m as usize).map(|m| m.id.clone()) else {
-            return;
-        };
-        if let Some(e) = s.entry_mut(i) {
-            e.monitor = id;
-        }
-        save(ui, s);
-        show_entries(ui, s);
-    });
-    on!(on_set_entry_layout, |ui, s, i, l| {
-        let Some(id) = s
-            .settings
-            .all_layouts()
-            .get(l as usize)
-            .map(|l| l.id.clone())
-        else {
-            return;
-        };
-        if let Some(e) = s.entry_mut(i) {
-            e.layout = id;
-            e.zone = "1".into();
-        }
-        save(ui, s);
-        show_entries(ui, s);
-    });
-    on!(on_set_entry_zone, |ui, s, i, z, extend| {
-        if let Some(e) = s.entry_mut(i) {
-            e.zone = pick_zone(&e.zone, z as usize + 1, extend);
-        }
-        save(ui, s);
-        show_entries(ui, s);
-    });
-    on!(on_remove_entry, |ui, s, i| {
-        if let Some(p) = s.preset_mut()
-            && (i as usize) < p.entries.len()
+    on!(on_clear_zone, |ui, s| {
+        if let Some((id, zone)) = s.presets.zone.clone()
+            && let Some(m) = s.preset_monitor_mut(&id)
         {
-            p.entries.remove(i as usize);
+            m.zones.remove(&zone);
         }
         save(ui, s);
-        show_entries(ui, s);
+        show_presets(ui, s);
     });
-}
-
-/// A click picks one zone; Shift+click extends from the first zone already picked.
-fn pick_zone(current: &str, clicked: usize, extend: bool) -> String {
-    let first = current
-        .split('-')
-        .next()
-        .and_then(|a| a.trim().parse::<usize>().ok());
-    match first {
-        Some(a) if extend && a != clicked => format!("{a}-{clicked}"),
-        _ => clicked.to_string(),
-    }
 }
 
 fn pick_program() -> Option<String> {
@@ -562,6 +639,229 @@ fn pick_program() -> Option<String> {
     Some(String::from_utf16_lossy(&file[..end]))
 }
 
+// What the notice at the bottom of the window says: see `notice` in settings.slint.
+const NOTICE_ACTIVATING: i32 = 1;
+const NOTICE_ACTIVATED: i32 = 2;
+const NOTICE_PROBLEMS: i32 = 3;
+const NOTICE_COPIED: i32 = 4;
+const NOTICE_CAPTURED: i32 = 5;
+const NOTICE_NOTHING_CAPTURED: i32 = 6;
+
+/// Shows a notice for a few seconds; "activating" stays until the result replaces it.
+fn notify(ui: &SettingsWindow, kind: i32, text: String) {
+    ui.set_notice(kind);
+    ui.set_notice_text(text.clone().into());
+    if kind == NOTICE_ACTIVATING {
+        return;
+    }
+    let weak = ui.as_weak();
+    Timer::single_shot(Duration::from_secs(5), move || {
+        // Unless a newer notice replaced it.
+        if let Some(ui) = weak.upgrade()
+            && ui.get_notice() == kind
+            && ui.get_notice_text() == text.as_str()
+        {
+            ui.set_notice(0);
+        }
+    });
+}
+
+/// Activates a preset in its own process, as the tray menu does: launched apps can take seconds
+/// to appear, and the activation carries on if this window closes. Returns what it reported.
+fn activate_elsewhere(name: &str) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // One file per activation: two can run at once.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let log = std::env::temp_dir().join(format!(
+        "shojiscreens-preset-{}-{stamp}.txt",
+        std::process::id()
+    ));
+    let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+    let status = std::process::Command::new(exe)
+        .args(["preset", name])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(file)
+        .status()
+        .map_err(|e| e.to_string())?;
+    let report = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_file(&log);
+    if status.success() {
+        return Ok(());
+    }
+    let lines: Vec<&str> = report
+        .lines()
+        .map(|l| l.trim_start_matches("error: ").trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    Err(lines.join("; "))
+}
+
+fn add_preset(ui: &SettingsWindow, s: &mut State, preset: Preset) {
+    s.settings.presets.push(preset);
+    s.preset = Some(s.settings.presets.len() - 1);
+    s.presets.reset();
+    save(ui, s);
+    show_presets(ui, s);
+    show_preset_name(ui, s);
+}
+
+/// Gives a monitor of the current preset another layout. Apps in zones it lacks are kept aside.
+fn set_grid(ui: &SettingsWindow, s: &mut State, id: &str, layout: String) {
+    let zones = s.settings.layout(&layout).map_or(0, |l| l.zone_count());
+    if let Some(m) = s.preset_monitor_mut(id) {
+        m.layout = layout;
+    }
+    if s.presets
+        .zone
+        .as_ref()
+        .is_some_and(|(z, n)| z == id && *n > zones)
+    {
+        s.presets.zone = None;
+        show_zone(ui, s);
+    }
+    save(ui, s);
+    show_presets(ui, s);
+}
+
+fn open_zone(ui: &SettingsWindow, s: &mut State, id: String, zone: usize) {
+    s.presets.zone = Some((id, zone));
+    s.presets.picker = None;
+    s.presets.app_query.clear();
+    s.presets.windows = apps::windows();
+    show_preset(ui, s);
+    show_zone(ui, s);
+}
+
+/// Puts an app in the zone being edited, in place of the one there.
+fn assign(ui: &SettingsWindow, s: &mut State, app: &App, launch_if_closed: bool) {
+    let Some((id, zone)) = s.presets.zone.clone() else {
+        return;
+    };
+    let slot = Slot {
+        app: app.exe.clone(),
+        name: app.name.clone(),
+        launch: app.launch.clone(),
+        launch_if_closed,
+        ..Default::default()
+    };
+    if let Some(m) = s.preset_monitor_mut(&id) {
+        m.used = true;
+        m.zones.insert(zone, slot);
+    }
+    save(ui, s);
+    show_presets(ui, s);
+}
+
+/// The layouts in the order the arrows go through them: the monitor's snap bar layouts, then
+/// the others.
+fn grid_order(settings: &Settings, monitor: &str) -> Vec<String> {
+    let mut order: Vec<String> = settings
+        .favorites(monitor)
+        .into_iter()
+        .map(|l| l.id)
+        .collect();
+    for l in settings.all_layouts() {
+        if !order.contains(&l.id) {
+            order.push(l.id);
+        }
+    }
+    order
+}
+
+/// The group of a built-in layout in the grid list: 1 columns, 2 rows, 3 grids, 4 other.
+fn kind_of(l: &Layout) -> i32 {
+    let flat = |s: &Split| s.parts.iter().all(|p| p.split.is_none());
+    let root = &l.root;
+    if flat(root) {
+        return if root.dir == Dir::Columns { 1 } else { 2 };
+    }
+    // A grid: every part split the other way into the same number of zones.
+    let cells = |p: &Part| {
+        p.split
+            .as_ref()
+            .filter(|s| s.dir != root.dir && flat(s))
+            .map(|s| s.parts.len())
+    };
+    let first = root.parts.first().and_then(cells);
+    if first.is_some() && root.parts.iter().all(|p| cells(p) == first) {
+        3
+    } else {
+        4
+    }
+}
+
+/// An app offered for a zone.
+#[derive(Clone)]
+struct App {
+    exe: String,
+    launch: String,
+    name: String,
+}
+
+/// What the Presets tab shows besides the settings themselves.
+#[derive(Default)]
+struct PresetsTab {
+    /// Monitor ids in the order of `preset-monitors`: the connected ones, then the
+    /// disconnected ones the preset uses.
+    monitors: Vec<String>,
+    /// The rows of `assigned-apps`: monitor id, zone, and whether it is kept aside.
+    assigned: Vec<(String, usize, bool)>,
+    /// The zone being given an app: a monitor id and a zone number.
+    zone: Option<(String, usize)>,
+    /// The monitor whose grid list is open.
+    picker: Option<String>,
+    app_query: String,
+    grid_query: String,
+    /// Open windows when the zone was opened, the most recently used first.
+    windows: Vec<AppWindow>,
+    /// The rows of `open-apps` and `other-apps`.
+    open: Vec<App>,
+    others: Vec<App>,
+    /// Programs picked with "Browse" while the window is open.
+    browsed: Vec<App>,
+    /// Names and icons by what starts the app: reading them takes a few milliseconds.
+    looks: HashMap<String, (String, Image)>,
+}
+
+impl PresetsTab {
+    /// Back to the preset's overview, as when it is selected.
+    fn reset(&mut self) {
+        self.zone = None;
+        self.picker = None;
+        self.app_query.clear();
+        self.grid_query.clear();
+    }
+
+    fn look(&mut self, launch: &str, exe: &str) -> (String, Image) {
+        let key = if launch.is_empty() { exe } else { launch };
+        self.looks
+            .entry(key.to_string())
+            .or_insert_with(|| {
+                let icon = apps::icon(launch, 48)
+                    .map(|(w, h, pixels)| {
+                        Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&pixels, w, h))
+                    })
+                    .unwrap_or_default();
+                (apps::display_name(launch, exe), icon)
+            })
+            .clone()
+    }
+
+    /// A zone's app, by the name saved with it when there is one.
+    fn look_slot(&mut self, slot: &Slot) -> (String, Image) {
+        let (name, icon) = self.look(&slot.launch, &slot.app);
+        let name = if slot.name.is_empty() {
+            name
+        } else {
+            slot.name.clone()
+        };
+        (name, icon)
+    }
+}
+
 impl State {
     fn current_preset(&self) -> Option<&Preset> {
         self.settings.presets.get(self.preset?)
@@ -571,35 +871,35 @@ impl State {
         self.settings.presets.get_mut(self.preset?)
     }
 
-    fn entry_mut(&mut self, i: i32) -> Option<&mut Entry> {
-        self.preset_mut()?.entries.get_mut(i as usize)
-    }
-
-    /// Adds an app on a monitor (the main one if none), in zone 1 of its first favorite layout.
-    fn add_entry(&mut self, app: String, launch: String, monitor: Option<String>) {
-        let Some(monitor) = monitor.or_else(|| {
-            self.monitors
-                .iter()
-                .find(|m| m.primary)
-                .map(|m| m.id.clone())
-        }) else {
-            return;
-        };
-        let layout = self
-            .settings
-            .favorites(&monitor)
-            .first()
-            .map_or_else(|| "columns-2".to_string(), |l| l.id.clone());
-        if let Some(p) = self.preset_mut() {
-            p.entries.push(Entry {
-                app,
-                launch,
-                monitor,
+    /// A monitor of the current preset, added unused with its first layout on first change.
+    fn preset_monitor_mut(&mut self, id: &str) -> Option<&mut PresetMonitor> {
+        let layout = self.settings.first_layout(id);
+        let name = self
+            .monitors
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name.clone());
+        let m = self
+            .preset_mut()?
+            .monitors
+            .entry(id.to_string())
+            .or_insert_with(|| PresetMonitor {
                 layout,
-                zone: "1".into(),
                 ..Default::default()
             });
+        if let Some(name) = name {
+            m.name = name;
         }
+        Some(m)
+    }
+
+    fn zone_slot_mut(&mut self) -> Option<&mut Slot> {
+        let (id, zone) = self.presets.zone.clone()?;
+        self.preset_mut()?
+            .monitors
+            .get_mut(&id)?
+            .zones
+            .get_mut(&zone)
     }
 }
 
@@ -695,28 +995,20 @@ fn show_all(ui: &SettingsWindow, s: &mut State) {
     show_presets(ui, s);
 }
 
-fn show_presets(ui: &SettingsWindow, s: &State) {
-    let names: Vec<SharedString> = s
+fn show_presets(ui: &SettingsWindow, s: &mut State) {
+    let items: Vec<PresetItem> = s
         .settings
         .presets
         .iter()
-        .map(|p| p.name.clone().into())
+        .map(|p| PresetItem {
+            name: p.name.clone().into(),
+            apps: s.settings.placed_apps(p) as i32,
+        })
         .collect();
-    ui.set_presets(ModelRc::new(VecModel::from(names)));
+    ui.set_preset_items(model(items));
     ui.set_selected_preset(s.preset.map_or(-1, |p| p as i32));
-    let monitors: Vec<SharedString> = s
-        .monitors
-        .iter()
-        .map(|m| format!("{} · {}", m.number, m.name).into())
-        .collect();
-    ui.set_monitor_names(ModelRc::new(VecModel::from(monitors)));
-    let open: Vec<SharedString> = s
-        .open
-        .iter()
-        .map(|w| format!("{} — {}", w.exe, w.title).into())
-        .collect();
-    ui.set_open_windows(ModelRc::new(VecModel::from(open)));
-    show_entries(ui, s);
+    show_preset(ui, s);
+    show_zone(ui, s);
 }
 
 fn show_preset_name(ui: &SettingsWindow, s: &State) {
@@ -728,63 +1020,289 @@ fn show_preset_name(ui: &SettingsWindow, s: &State) {
     );
 }
 
-fn show_entries(_ui: &SettingsWindow, s: &State) {
-    let all = s.settings.all_layouts();
-    let rows = s
-        .current_preset()
-        .map(|p| p.entries.iter().map(|e| entry_view(e, s, &all)).collect())
-        .unwrap_or_default();
-    sync(&s.entries_model, rows);
+/// The map, the monitor cards, the apps of the preset and the grid list.
+fn show_preset(ui: &SettingsWindow, s: &mut State) {
+    let Some(preset) = s.current_preset().cloned() else {
+        return;
+    };
+    let mut ids: Vec<String> = s.monitors.iter().map(|m| m.id.clone()).collect();
+    for (id, m) in &preset.monitors {
+        if m.used && !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    let (places, _) = arrangement(&s.monitors);
+    let mut views = Vec::new();
+    let mut assigned = Vec::new();
+    s.presets.assigned.clear();
+    for id in &ids {
+        let connected = s.monitors.iter().position(|m| &m.id == id);
+        let pm = preset.monitors.get(id);
+        let used = pm.is_some_and(|m| m.used);
+        let layout = pm
+            .and_then(|m| s.settings.layout(&m.layout))
+            .or_else(|| s.settings.layout(&s.settings.first_layout(id)))
+            .unwrap_or_else(|| layout::builtins().remove(0));
+        let count = layout.zone_count();
+        let name = match connected {
+            Some(i) => s.monitors[i].name.clone(),
+            None => pm
+                .map(|m| m.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| tr("Disconnected monitor").into()),
+        };
+        let title = match connected {
+            Some(i) => format!("{} · {}", s.monitors[i].number, name),
+            None => name.clone(),
+        };
+
+        let mut zones = Vec::new();
+        if used && connected.is_some() {
+            for (i, f) in layout.fractions().0.iter().enumerate() {
+                let n = i + 1;
+                let (app, icon) = pm
+                    .and_then(|m| m.zones.get(&n))
+                    .map(|slot| s.presets.look_slot(slot))
+                    .unwrap_or_default();
+                zones.push(PresetZone {
+                    x: f.x as f32,
+                    y: f.y as f32,
+                    w: f.w as f32,
+                    h: f.h as f32,
+                    number: n as i32,
+                    app: app.into(),
+                    icon,
+                    selected: s.presets.zone == Some((id.clone(), n)),
+                });
+            }
+        }
+        let mut aside = Vec::new();
+        for (&zone, slot) in pm
+            .filter(|m| m.used)
+            .map(|m| &m.zones)
+            .into_iter()
+            .flatten()
+        {
+            let (app, icon) = s.presets.look_slot(slot);
+            let off = !(1..=count).contains(&zone);
+            if off {
+                aside.push(app.clone());
+            }
+            assigned.push(AssignedApp {
+                name: app.into(),
+                icon,
+                monitor: name.clone().into(),
+                zone: zone as i32,
+                aside: off,
+                launch: slot.launch_if_closed,
+            });
+            s.presets.assigned.push((id.clone(), zone, off));
+        }
+
+        let order = grid_order(&s.settings, id);
+        let (x, y, w, h) = connected.map_or((0.0, 0.0, 0.0, 0.0), |i| places[i]);
+        views.push(PresetMonitorView {
+            title: title.into(),
+            detail: connected
+                .map(|i| {
+                    let a = s.monitors[i].area;
+                    format!("{} × {}", a.right - a.left, a.bottom - a.top)
+                })
+                .unwrap_or_default()
+                .into(),
+            connected: connected.is_some(),
+            x,
+            y,
+            w,
+            h,
+            ratio: thumb_ratio(connected.map_or(16.0 / 9.0, |i| ratio(&s.monitors[i]))),
+            used,
+            layout_name: layout.name.clone().into(),
+            favorite: s.settings.favorites(id).iter().any(|f| f.id == layout.id),
+            position: order
+                .iter()
+                .position(|l| *l == layout.id)
+                .map_or(0, |p| p + 1) as i32,
+            total: order.len() as i32,
+            zones: model(zones),
+            thumb: item(&layout, false).zones,
+            aside: aside.join(", ").into(),
+            picker_open: s.presets.picker.as_ref() == Some(id),
+        });
+    }
+    ui.set_preset_used(views.iter().filter(|v| v.used).count() as i32);
+    ui.set_preset_apps(s.settings.placed_apps(&preset) as i32);
+    ui.set_preset_monitors(model(views));
+    ui.set_assigned_apps(model(assigned));
+    s.presets.monitors = ids;
+    show_picker(ui, s);
 }
 
-fn entry_view(e: &Entry, s: &State, all: &[Layout]) -> EntryView {
-    let monitor = s.monitors.iter().position(|m| m.id == e.monitor);
-    let layout = all.iter().position(|l| l.id == e.layout);
-    let span = layout
-        .map(|l| all[l].zone_span(&e.zone))
-        .unwrap_or_default();
-    let zones: Vec<ZoneView> = layout
-        .map(|l| all[l].fractions().0)
-        .unwrap_or_default()
+/// The list of every grid for one monitor, grouped, matching the search.
+fn show_picker(ui: &SettingsWindow, s: &State) {
+    let Some(id) = s.presets.picker.clone() else {
+        ui.set_picker_open(false);
+        return;
+    };
+    let monitor = s.monitors.iter().find(|m| m.id == id);
+    let query = s.presets.grid_query.trim().to_lowercase();
+    let shown = |l: &Layout| query.is_empty() || l.name.to_lowercase().contains(&query);
+    let favorites: Vec<LayoutItem> = s
+        .settings
+        .favorites(&id)
         .iter()
-        .enumerate()
-        .map(|(i, z)| ZoneView {
-            x: z.x as f32,
-            y: z.y as f32,
-            w: z.w as f32,
-            h: z.h as f32,
-            number: i as i32 + 1,
-            selected: span.contains(&i),
+        .filter(|l| shown(l))
+        .map(|l| item(l, false))
+        .collect();
+    let mut groups = vec![(0, favorites)];
+    let builtins = layout::builtins().len();
+    let all = s.settings.all_layouts();
+    for kind in 1..=5 {
+        let grids = all
+            .iter()
+            .enumerate()
+            .filter(|&(i, l)| shown(l) && kind == if i < builtins { kind_of(l) } else { 5 })
+            .map(|(i, l)| item(l, i < builtins))
+            .collect();
+        groups.push((kind, grids));
+    }
+    let groups: Vec<GridGroup> = groups
+        .into_iter()
+        .filter(|(_, grids)| !grids.is_empty())
+        .map(|(kind, grids)| GridGroup {
+            kind,
+            grids: model(grids),
         })
         .collect();
-    let problem = if monitor.is_none() {
-        1
-    } else if layout.is_none() {
-        2
-    } else if span.is_empty() {
-        3
-    } else {
-        0
-    };
-    let ratio = thumb_ratio(monitor.map_or(16.0 / 9.0, |m| {
-        let w = s.monitors[m].work;
-        (w.right - w.left) as f32 / (w.bottom - w.top).max(1) as f32
-    }));
-    EntryView {
-        app: e.app.clone().into(),
-        title: e.title.clone().into(),
-        monitor: monitor.map_or(-1, |m| m as i32),
-        layout: layout.map_or(-1, |l| l as i32),
-        zones: ModelRc::new(VecModel::from(zones)),
-        ratio,
-        launch: e.launch_if_closed,
-        problem,
-    }
+    let current = s
+        .current_preset()
+        .and_then(|p| p.monitors.get(&id))
+        .map(|m| m.layout.clone())
+        .unwrap_or_default();
+    ui.set_picker_monitor(
+        monitor
+            .map(|m| format!("{} · {}", m.number, m.name))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_picker_ratio(thumb_ratio(monitor.map_or(16.0 / 9.0, ratio)));
+    ui.set_picker_current(current.into());
+    ui.set_grid_groups(model(groups));
+    ui.set_picker_open(true);
 }
 
-fn show_monitors(ui: &SettingsWindow, s: &State) {
-    let union = s
+/// The panel of the zone being edited; the preset's apps when there is none.
+fn show_zone(ui: &SettingsWindow, s: &mut State) {
+    let zone = s.presets.zone.clone();
+    ui.set_zone_open(zone.is_some());
+    let Some((id, n)) = zone else {
+        return;
+    };
+    let slot = s
+        .current_preset()
+        .and_then(|p| p.monitors.get(&id)?.zones.get(&n))
+        .cloned();
+    let monitor = s
         .monitors
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| m.name.clone())
+        .unwrap_or_default();
+    ui.set_zone_number(n as i32);
+    ui.set_zone_monitor(monitor.into());
+    ui.set_zone_filled(slot.is_some());
+    ui.set_zone_filter(
+        slot.as_ref()
+            .map(|s| s.title.clone())
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_zone_launch(slot.is_some_and(|s| s.launch_if_closed));
+    ui.set_app_query(s.presets.app_query.clone().into());
+    show_apps(ui, s);
+}
+
+/// The apps offered for the zone being edited, matching the search: those with an open window,
+/// one row each, then the other programs of the presets and those browsed for.
+fn show_apps(ui: &SettingsWindow, s: &mut State) {
+    let current = s.presets.zone.clone().and_then(|(id, n)| {
+        let p = s.current_preset()?;
+        Some(p.monitors.get(&id)?.zones.get(&n)?.app.clone())
+    });
+    let mut open: Vec<App> = Vec::new();
+    for w in s.presets.windows.clone() {
+        if !open.iter().any(|a| a.exe == w.exe) {
+            let name = s.presets.look(&w.launch, &w.exe).0;
+            open.push(App {
+                exe: w.exe,
+                launch: w.launch,
+                name,
+            });
+        }
+    }
+    let known: Vec<(String, String, String)> = s
+        .settings
+        .presets
+        .iter()
+        .flat_map(|p| p.monitors.values())
+        .flat_map(|m| m.zones.values())
+        .map(|slot| (slot.app.clone(), slot.launch.clone(), slot.name.clone()))
+        .chain(
+            s.presets
+                .browsed
+                .iter()
+                .map(|a| (a.exe.clone(), a.launch.clone(), a.name.clone())),
+        )
+        .collect();
+    let mut others: Vec<App> = Vec::new();
+    for (exe, launch, name) in known {
+        if open
+            .iter()
+            .chain(&others)
+            .any(|a| a.exe.eq_ignore_ascii_case(&exe))
+        {
+            continue;
+        }
+        let name = if name.is_empty() {
+            s.presets.look(&launch, &exe).0
+        } else {
+            name
+        };
+        others.push(App { exe, launch, name });
+    }
+    others.sort_by_key(|a| a.name.to_lowercase());
+
+    let query = s.presets.app_query.trim().to_lowercase();
+    let wanted = |a: &App| {
+        query.is_empty() || a.name.to_lowercase().contains(&query) || a.exe.contains(&query)
+    };
+    open.retain(wanted);
+    others.retain(wanted);
+    let mut choices = |list: &[App]| -> Vec<AppChoice> {
+        list.iter()
+            .map(|a| AppChoice {
+                name: a.name.clone().into(),
+                detail: a.exe.clone().into(),
+                icon: s.presets.look(&a.launch, &a.exe).1,
+                selected: current
+                    .as_ref()
+                    .is_some_and(|c| c.eq_ignore_ascii_case(&a.exe)),
+            })
+            .collect()
+    };
+    ui.set_open_apps(model(choices(&open)));
+    ui.set_other_apps(model(choices(&others)));
+    s.presets.open = open;
+    s.presets.others = others;
+}
+
+fn model<T: Clone + 'static>(rows: Vec<T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(rows))
+}
+
+/// Where each monitor sits in the box around them all, in fractions, and that box's ratio.
+fn arrangement(monitors: &[Monitor]) -> (Vec<(f32, f32, f32, f32)>, f32) {
+    let union = monitors
         .iter()
         .fold(None, |acc: Option<(i32, i32, i32, i32)>, m| {
             let a = m.area;
@@ -797,21 +1315,43 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
         });
     let (l, t, r, b) = union.unwrap_or((0, 0, 16, 9));
     let (w, h) = ((r - l).max(1) as f32, (b - t).max(1) as f32);
+    let places = monitors
+        .iter()
+        .map(|m| {
+            (
+                (m.area.left - l) as f32 / w,
+                (m.area.top - t) as f32 / h,
+                (m.area.right - m.area.left) as f32 / w,
+                (m.area.bottom - m.area.top) as f32 / h,
+            )
+        })
+        .collect();
+    (places, w / h)
+}
+
+/// The shape of a monitor's work area: width over height.
+fn ratio(m: &Monitor) -> f32 {
+    (m.work.right - m.work.left) as f32 / (m.work.bottom - m.work.top).max(1) as f32
+}
+
+fn show_monitors(ui: &SettingsWindow, s: &State) {
+    let (places, arrangement_ratio) = arrangement(&s.monitors);
     let items: Vec<MonitorItem> = s
         .monitors
         .iter()
-        .map(|m| MonitorItem {
+        .zip(places)
+        .map(|(m, (x, y, w, h))| MonitorItem {
             name: m.name.clone().into(),
             number: m.number as i32,
             primary: m.primary,
-            x: (m.area.left - l) as f32 / w,
-            y: (m.area.top - t) as f32 / h,
-            w: (m.area.right - m.area.left) as f32 / w,
-            h: (m.area.bottom - m.area.top) as f32 / h,
+            x,
+            y,
+            w,
+            h,
         })
         .collect();
     ui.set_monitors(ModelRc::new(VecModel::from(items)));
-    ui.set_arrangement_ratio(w / h);
+    ui.set_arrangement_ratio(arrangement_ratio);
     ui.set_selected_monitor(s.monitor as i32);
     ui.set_monitor_ratio(s.work_ratio());
     ui.set_thumb_ratio(thumb_ratio(s.work_ratio()));
@@ -935,14 +1475,27 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
 
 #[cfg(test)]
 mod tests {
-    use super::pick_zone;
+    use super::*;
 
     #[test]
-    fn clicks_pick_a_zone_and_shift_clicks_a_span() {
-        assert_eq!(pick_zone("1", 3, false), "3");
-        assert_eq!(pick_zone("2", 4, true), "2-4");
-        assert_eq!(pick_zone("2-4", 1, true), "2-1");
-        assert_eq!(pick_zone("2", 2, true), "2");
-        assert_eq!(pick_zone("", 5, true), "5");
+    fn the_grid_list_groups_built_in_layouts_by_shape() {
+        let kind =
+            |id: &str| kind_of(&layout::builtins().into_iter().find(|l| l.id == id).unwrap());
+        assert_eq!(kind("columns-2"), 1);
+        assert_eq!(kind("two-thirds"), 1);
+        assert_eq!(kind("rows-3"), 2);
+        assert_eq!(kind("grid-3x2"), 3);
+        assert_eq!(kind("half-and-quarters"), 4);
+    }
+
+    #[test]
+    fn the_arrows_go_through_the_snap_bar_layouts_first() {
+        let s = Settings {
+            favorites: vec!["rows-2".into(), "columns-3".into()],
+            ..Default::default()
+        };
+        let order = grid_order(&s, "any monitor");
+        assert_eq!(order[..2], ["rows-2", "columns-3"]);
+        assert_eq!(order.len(), layout::builtins().len(), "each layout once");
     }
 }
