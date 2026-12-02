@@ -180,8 +180,8 @@ msgstr "L’installeur a démarré. Suivez ses étapes : il ferme ShojiScreens 
 msgid "The update failed: {}"
 msgstr "La mise à jour a échoué : {}"
 
-msgid "Version {} is available, but its release has no installer. Open its page to download it."
-msgstr "La version {} est disponible, mais sa publication n’a pas d’installeur. Ouvrez sa page pour la télécharger."
+msgid "Version {} is available, but its release has no signed installer. Open its page to download it."
+msgstr "La version {} est disponible, mais sa publication n’a pas d’installeur signé. Ouvrez sa page pour la télécharger."
 
 msgid "ShojiScreens looks for a newer version on GitHub only when you ask."
 msgstr "ShojiScreens ne cherche une version plus récente sur GitHub que lorsque vous le demandez."

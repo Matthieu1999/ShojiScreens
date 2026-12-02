@@ -38,8 +38,9 @@ These words are used in the interface, the documentation and the code.
 | Presets: "Launch if not running" per app | One checkbox covers both "place open windows" and "open and place". |
 | Settings in `%APPDATA%\ShojiScreens\settings.json` | Shared by the background app, the settings window and the command line. Easy to back up. |
 | A per-user installer built with [Inno Setup](https://jrsoftware.org/isinfo.php) | No administrator rights needed. It gives a Start menu entry, which is how Windows search finds apps, and an uninstaller in Settings > Apps. |
-| Publishing a release is its own milestone | The owner decides when a version goes public, and it can be done by hand. |
-| Updates are checked only on request | "Check for updates" asks GitHub's public releases, and the user chooses to install. Nothing contacts the network on its own. The installer is checked against GitHub's SHA-256 digest before it runs. |
+| Publishing a release is its own milestone | The owner decides when a version goes public, with `scripts/release.ps1`. |
+| Updates are checked only on request | "Check for updates" asks GitHub's public releases, and the user chooses to install. Nothing contacts the network on its own. |
+| Updates are signed with the project's own key | The installer runs only if it is signed with the release key whose public half is built into the app, so a release changed on GitHub by anyone else is refused. The key is free and kept by the owner. No paid code signing certificate: SmartScreen warns on a first install from the browser. |
 | Every testable delivery raises the version | The owner can tell which build is installed. 1.0.0 is kept for the first release. |
 | Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
 
@@ -128,15 +129,23 @@ Each milestone ends with something usable, and each item is one pull request or 
 - CI builds the installer for every pull request, as a downloadable build artifact. Nothing is published.
 - README with screenshots of the layout editor and the snap bar.
 
-### M6: Release 1.0
+### M6: Signed updates (done)
 
-- Decide on code signing. Unsigned installers trigger a SmartScreen warning, and signing has a yearly cost.
-- Set the version to 1.0.0, tag it, and publish a GitHub Release with the installer and release notes.
-  The owner does this by hand or with a workflow started from a tag.
-- The release attaches the installer as `ShojiScreens-Setup-<version>.exe`, with a tag `v<version>`:
-  "Check for updates" looks for exactly that, and checks the file against GitHub's digest.
+- Code signing decided: the project's own release key (ECDSA P-256), free, rather than a paid
+  certificate. SmartScreen keeps warning on a first install from the browser.
+- `scripts/new-release-key.ps1` makes the key once. The private key stays in a password-protected
+  file the owner keeps outside the repository; the public key is `installer/release-key.pub`.
+- `scripts/release.ps1` builds, signs and publishes a release: tag `v<version>`, with
+  `ShojiScreens-Setup-<version>.exe` and its signature `ShojiScreens-Setup-<version>.exe.sig`.
+- "Check for updates" installs only an installer signed with that key. A release without a
+  signature is offered as a page to open, not installed.
+- Security review of 0.4: its findings are fixed in 0.4.1 (pull request #23).
 
-### M7: Stream Deck (version 2)
+### M7: Release 1.0
+
+- Set the version to 1.0.0 and publish it with `scripts/release.ps1`.
+
+### M8: Stream Deck (version 2)
 
 - Elgato plugin with two actions: "Snap to zone" (foreground window or a chosen app,
   optionally launched) and "Activate preset". Its settings list monitors, layouts and presets

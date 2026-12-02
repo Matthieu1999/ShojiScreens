@@ -1,1 +1,4 @@
 /target
+# Release keys stay outside the repository.
+*.pfx
+*.p12

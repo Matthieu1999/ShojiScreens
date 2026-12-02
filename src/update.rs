@@ -1,5 +1,8 @@
 //! Checking GitHub for a newer release, and running its installer when the user asks.
 //! Nothing here runs on its own: only the "Check for updates" button calls it.
+//!
+//! An installer runs only if it is signed with the project's release key, whose public half is
+//! built into the app: whoever could change a release on GitHub still could not sign one.
 
 use std::path::PathBuf;
 
@@ -10,7 +13,11 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
     WinHttpSendRequest,
 };
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+use windows::Win32::Security::Cryptography::{
+    BCRYPT_ECCPUBLIC_BLOB, BCRYPT_ECDSA_P256_ALG_HANDLE, BCRYPT_FLAGS, BCRYPT_KEY_HANDLE,
+    BCRYPT_SHA256_ALG_HANDLE, BCryptDestroyKey, BCryptHash, BCryptImportKeyPair,
+    BCryptVerifySignature,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -37,9 +44,13 @@ pub struct Release {
 pub struct Installer {
     pub name: String,
     pub url: String,
-    /// Lowercase hex SHA-256 that GitHub computed for the uploaded file.
-    pub sha256: Option<String>,
+    /// Its signature, published next to it as `<name>.sig`.
+    pub signature: String,
 }
+
+/// The public release key: the X and Y of a point on the P-256 curve, in hexadecimal.
+/// `scripts/new-release-key.ps1` writes it; `scripts/sign-release.ps1` signs with its other half.
+const RELEASE_KEY: &str = include_str!("../installer/release-key.pub");
 
 /// In debug builds, `SHOJISCREENS_UPDATE_URL` replaces the GitHub address, to test the whole
 /// update path against a local server; it also allows plain `http` addresses. Published builds
@@ -48,6 +59,27 @@ fn test_url() -> Option<String> {
     cfg!(debug_assertions)
         .then(|| std::env::var("SHOJISCREENS_UPDATE_URL").ok())
         .flatten()
+}
+
+/// The key installers must be signed with. In debug builds, `SHOJISCREENS_UPDATE_KEY` replaces
+/// it, to test the update path with a throwaway key.
+fn release_key() -> Result<Vec<u8>, String> {
+    let test = cfg!(debug_assertions)
+        .then(|| std::env::var("SHOJISCREENS_UPDATE_KEY").ok())
+        .flatten();
+    from_hex(test.as_deref().unwrap_or(RELEASE_KEY).trim())
+        .filter(|key| key.len() == 64)
+        .ok_or_else(|| "the release key built into ShojiScreens is not valid".into())
+}
+
+fn from_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Far above the size of an installer: a server that sends more is not GitHub.
@@ -77,14 +109,20 @@ pub fn check() -> Result<Check, String> {
     }
 }
 
-/// Downloads the installer to the temporary folder, checks its digest, and returns its path.
+/// Downloads the installer and its signature, checks the signature against the release key, and
+/// saves the installer to the temporary folder. Returns its path.
 pub fn download(installer: &Installer) -> Result<PathBuf, String> {
     allowed(&installer.url)?;
-    let (status, bytes) = get(&installer.url)?;
-    if status != 200 {
-        return Err(format!("the download answered with status {status}"));
+    allowed(&installer.signature)?;
+    let fetch = |url: &str| match get(url)? {
+        (200, bytes) => Ok(bytes),
+        (status, _) => Err(format!("the download answered with status {status}")),
+    };
+    let bytes = fetch(&installer.url)?;
+    let signature = fetch(&installer.signature)?;
+    if !signed_by(&release_key()?, &bytes, &signature)? {
+        return Err("the installer is not signed with the ShojiScreens release key".into());
     }
-    verify(&bytes, installer.sha256.as_deref())?;
     let path = std::env::temp_dir().join(&installer.name);
     std::fs::write(&path, bytes).map_err(|e| format!("cannot save the installer: {e}"))?;
     Ok(path)
@@ -114,25 +152,30 @@ fn open(target: &HSTRING) -> Result<(), ()> {
 fn parse(json: &Value) -> Result<Release, String> {
     let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(str::to_string);
     let tag = text(json, "tag_name").ok_or("the release has no tag")?;
-    let installer = json
+    let assets = json
         .get("assets")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .find_map(|a| {
-            let name = text(a, "name")?;
+        .filter_map(|a| Some((text(a, "name")?, text(a, "browser_download_url")?)))
+        .collect::<Vec<_>>();
+    let installer = assets
+        .iter()
+        .find(|(name, _)| {
             // The name becomes a file name in the temporary folder: no folders in it.
-            let ours = name.starts_with("ShojiScreens-Setup-")
+            name.starts_with("ShojiScreens-Setup-")
                 && name.ends_with(".exe")
-                && !name.contains(['\\', '/', ':']);
-            ours.then(|| Installer {
-                url: text(a, "browser_download_url").unwrap_or_default(),
-                sha256: text(a, "digest")
-                    .and_then(|d| d.strip_prefix("sha256:").map(str::to_lowercase)),
-                name,
-            })
+                && !name.contains(['\\', '/', ':'])
         })
-        .filter(|i| !i.url.is_empty());
+        .and_then(|(name, url)| {
+            // An installer without its signature cannot be installed from the app.
+            let signature = assets.iter().find(|(n, _)| *n == format!("{name}.sig"))?;
+            Some(Installer {
+                name: name.clone(),
+                url: url.clone(),
+                signature: signature.1.clone(),
+            })
+        });
     Ok(Release {
         version: tag.trim_start_matches('v').to_string(),
         page: text(json, "html_url").unwrap_or_default(),
@@ -264,23 +307,43 @@ impl Drop for Handle {
     }
 }
 
-/// An installer without a published digest is refused, as is one that does not match it.
-fn verify(bytes: &[u8], expected: Option<&str>) -> Result<(), String> {
-    let expected = expected.ok_or("the release does not publish the installer's digest")?;
-    if sha256(bytes)? == expected {
-        Ok(())
-    } else {
-        Err("the downloaded installer does not match its published digest".into())
+/// Whether `signature` is the ECDSA P-256 signature of the SHA-256 of `data` by `public_key`
+/// (X then Y, 64 bytes). The signature is R then S, 64 bytes, as .NET and Windows write it.
+fn signed_by(public_key: &[u8], data: &[u8], signature: &[u8]) -> Result<bool, String> {
+    if public_key.len() != 64 || signature.len() != 64 {
+        return Ok(false);
+    }
+    // A BCRYPT_ECCKEY_BLOB: the P-256 public key magic and the size of a coordinate, then X and Y.
+    let mut blob = Vec::with_capacity(72);
+    blob.extend_from_slice(&0x3153_4345u32.to_le_bytes());
+    blob.extend_from_slice(&32u32.to_le_bytes());
+    blob.extend_from_slice(public_key);
+    let digest = sha256(data)?;
+    unsafe {
+        let mut key = BCRYPT_KEY_HANDLE::default();
+        BCryptImportKeyPair(
+            BCRYPT_ECDSA_P256_ALG_HANDLE,
+            None,
+            BCRYPT_ECCPUBLIC_BLOB,
+            &mut key,
+            &blob,
+            0,
+        )
+        .ok()
+        .map_err(|_| "the release key built into ShojiScreens is not valid".to_string())?;
+        let valid = BCryptVerifySignature(key, None, &digest, signature, BCRYPT_FLAGS(0)).is_ok();
+        let _ = BCryptDestroyKey(key);
+        Ok(valid)
     }
 }
 
-fn sha256(bytes: &[u8]) -> Result<String, String> {
+fn sha256(bytes: &[u8]) -> Result<[u8; 32], String> {
     let mut digest = [0u8; 32];
     let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut digest) };
     if status.is_err() {
         return Err("cannot compute the installer's digest".into());
     }
-    Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(digest)
 }
 
 #[cfg(test)]
@@ -297,16 +360,19 @@ mod tests {
     }
 
     #[test]
-    fn a_release_gives_its_installer_and_digest() {
-        let release = json!({
+    fn a_release_gives_its_installer_and_signature() {
+        let mut release = json!({
             "tag_name": "v1.2.0",
             "html_url": "https://github.com/Matthieu1999/ShojiScreens/releases/tag/v1.2.0",
             "assets": [
                 { "name": "notes.txt", "browser_download_url": "https://example.com/notes.txt" },
                 {
                     "name": "ShojiScreens-Setup-1.2.0.exe",
-                    "browser_download_url": "https://example.com/setup.exe",
-                    "digest": "sha256:ABCDEF"
+                    "browser_download_url": "https://example.com/setup.exe"
+                },
+                {
+                    "name": "ShojiScreens-Setup-1.2.0.exe.sig",
+                    "browser_download_url": "https://example.com/setup.exe.sig"
                 }
             ]
         });
@@ -314,9 +380,15 @@ mod tests {
         assert_eq!(r.version, "1.2.0");
         let installer = r.installer.clone().unwrap();
         assert_eq!(installer.url, "https://example.com/setup.exe");
-        assert_eq!(installer.sha256.as_deref(), Some("abcdef"));
+        assert_eq!(installer.signature, "https://example.com/setup.exe.sig");
         assert_eq!(compare(r.clone(), "1.1.0"), Check::Available(r.clone()));
         assert_eq!(compare(r, "1.2.0"), Check::UpToDate);
+
+        release["assets"].as_array_mut().unwrap().pop();
+        assert!(
+            parse(&release).unwrap().installer.is_none(),
+            "no signature, no installing from the app"
+        );
     }
 
     #[test]
@@ -359,19 +431,84 @@ mod tests {
         assert!(split_url("https://").is_err());
     }
 
+    /// A key pair made by Windows, as the release key's private half would be.
+    fn key_pair() -> (BCRYPT_KEY_HANDLE, Vec<u8>) {
+        use windows::Win32::Security::Cryptography::{
+            BCryptExportKey, BCryptFinalizeKeyPair, BCryptGenerateKeyPair,
+        };
+        unsafe {
+            let mut key = BCRYPT_KEY_HANDLE::default();
+            BCryptGenerateKeyPair(BCRYPT_ECDSA_P256_ALG_HANDLE, &mut key, 256, 0).unwrap();
+            BCryptFinalizeKeyPair(key, 0).unwrap();
+            let mut blob = [0u8; 72];
+            let mut len = 0u32;
+            BCryptExportKey(
+                key,
+                None,
+                BCRYPT_ECCPUBLIC_BLOB,
+                Some(&mut blob),
+                &mut len,
+                0,
+            )
+            .unwrap();
+            assert_eq!(len, 72);
+            (key, blob[8..].to_vec())
+        }
+    }
+
+    fn sign(key: BCRYPT_KEY_HANDLE, data: &[u8]) -> Vec<u8> {
+        use windows::Win32::Security::Cryptography::BCryptSignHash;
+        let mut signature = [0u8; 64];
+        let mut len = 0u32;
+        unsafe {
+            BCryptSignHash(
+                key,
+                None,
+                &sha256(data).unwrap(),
+                Some(&mut signature),
+                &mut len,
+                BCRYPT_FLAGS(0),
+            )
+            .unwrap();
+        }
+        signature[..len as usize].to_vec()
+    }
+
     #[test]
-    fn an_installer_needs_a_matching_digest() {
-        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert!(verify(b"abc", Some(abc)).is_ok());
-        assert!(verify(b"abd", Some(abc)).is_err());
-        assert!(verify(b"abc", None).is_err(), "no digest, no install");
+    fn installers_must_be_signed_with_the_release_key() {
+        let (key, public) = key_pair();
+        let (other, other_public) = key_pair();
+        let installer = b"ShojiScreens-Setup-9.9.9.exe";
+        let signature = sign(key, installer);
+        assert_eq!(signed_by(&public, installer, &signature), Ok(true));
+        assert_eq!(signed_by(&public, b"something else", &signature), Ok(false));
+        assert_eq!(signed_by(&other_public, installer, &signature), Ok(false));
+        assert_eq!(
+            signed_by(&public, installer, &sign(other, installer)),
+            Ok(false)
+        );
+        assert_eq!(signed_by(&public, installer, &signature[..63]), Ok(false));
+        unsafe {
+            let _ = BCryptDestroyKey(key);
+            let _ = BCryptDestroyKey(other);
+        }
+    }
+
+    #[test]
+    fn the_built_in_release_key_is_a_curve_point() {
+        let key = from_hex(RELEASE_KEY.trim()).unwrap();
+        assert_eq!(key.len(), 64);
+        // Windows refuses a point that is not on the curve.
+        assert!(signed_by(&key, b"", &[1; 64]).is_ok());
+        assert_eq!(from_hex("0g"), None);
+        assert_eq!(from_hex("abc"), None);
     }
 
     #[test]
     fn sha256_of_a_known_input() {
         assert_eq!(
-            sha256(b"abc").unwrap(),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            sha256(b"abc").unwrap().to_vec(),
+            from_hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").unwrap()
         );
     }
 }
