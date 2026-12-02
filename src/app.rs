@@ -24,9 +24,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_CHECKED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, SetTimer,
-    TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_COMMAND, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DESTROY, WM_LBUTTONUP, WM_NULL,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -257,10 +257,13 @@ fn in_move_size(hwnd: HWND) -> bool {
     }
 }
 
-/// Places the window outside any borrow of the app: moving another app's window waits for it.
+/// Places the window on a thread of its own: moving another app's window waits for that app,
+/// and a frozen app must not freeze the snap bar and the tray icon with it.
 fn place_if(target: Option<Option<(HWND, RECT)>>) {
     if let Some(Some((hwnd, rect))) = target {
-        let _ = place::place(hwnd, rect);
+        // A window handle is a plain number: it crosses threads as one.
+        let raw = hwnd.0 as isize;
+        std::thread::spawn(move || place::place(HWND(raw as *mut _), rect));
     }
 }
 
@@ -298,7 +301,11 @@ unsafe extern "system" fn app_proc(
                 WM_LBUTTONUP => open_settings(),
                 WM_RBUTTONUP => {
                     if let Some(paused) = with_app(|app| app.paused) {
-                        show_menu(hwnd, paused, &preset_names());
+                        // The choice is read from the list the menu showed, even if the
+                        // presets change while it is open.
+                        let presets = preset_names();
+                        let chosen = show_menu(hwnd, paused, &presets);
+                        command(hwnd, chosen, &presets);
                     }
                 }
                 // Explorer must restart to apply it; in a thread, so the tray icon comes back.
@@ -308,24 +315,6 @@ unsafe extern "system" fn app_proc(
                             let _ = system::restart_explorer();
                         }
                     });
-                }
-                _ => {}
-            },
-            WM_COMMAND => match wparam.0 & 0xFFFF {
-                ID_SETTINGS => open_settings(),
-                ID_PAUSE => {
-                    with_app(|app| {
-                        app.paused = !app.paused;
-                        app.notify(NIM_MODIFY, None);
-                    });
-                }
-                ID_QUIT => {
-                    let _ = DestroyWindow(hwnd);
-                }
-                id if id >= ID_PRESET => {
-                    if let Some(name) = preset_names().get(id - ID_PRESET) {
-                        spawn_self(&["preset", name]);
-                    }
                 }
                 _ => {}
             },
@@ -362,9 +351,33 @@ fn preset_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
+fn command(hwnd: HWND, id: usize, presets: &[String]) {
+    match id {
+        ID_SETTINGS => open_settings(),
+        ID_PAUSE => {
+            with_app(|app| {
+                app.paused = !app.paused;
+                app.notify(NIM_MODIFY, None);
+            });
+        }
+        ID_QUIT => {
+            let _ = unsafe { DestroyWindow(hwnd) };
+        }
+        id if id >= ID_PRESET => {
+            if let Some(name) = presets.get(id - ID_PRESET) {
+                spawn_self(&["preset", name]);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Shows the tray menu and returns the chosen item, 0 when the user closes it.
+fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) -> usize {
     unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
+        let Ok(menu) = CreatePopupMenu() else {
+            return 0;
+        };
         let pause = if paused {
             MF_STRING | MF_CHECKED
         } else {
@@ -394,9 +407,18 @@ fn show_menu(hwnd: HWND, paused: bool, presets: &[String]) {
         let _ = GetCursorPos(&mut cursor);
         // Without this, the menu does not close when the user clicks elsewhere.
         let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, cursor.x, cursor.y, None, hwnd, None);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+            cursor.x,
+            cursor.y,
+            None,
+            hwnd,
+            None,
+        );
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
+        chosen.0.max(0) as usize
     }
 }
 

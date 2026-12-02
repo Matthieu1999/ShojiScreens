@@ -199,8 +199,8 @@ The pre-push hook builds both before every push. GitHub builds them again after 
   - The tray menu's strings are in `src\i18n.rs`.
   - `SHOJISCREENS_LANGUAGE=fr` or `en` overrides the Windows display language.
 - **Updates:**
-  - `SHOJISCREENS_UPDATE_URL` replaces the GitHub releases address, to test updates against
-    a local server. It then also allows `http` addresses.
+  - In debug builds, `SHOJISCREENS_UPDATE_URL` replaces the GitHub releases address, to test
+    updates against a local server. It then also allows `http` addresses. Published builds ignore it.
   - Releases must attach `ShojiScreens-Setup-<version>.exe`, which is the file the update looks for.
 - **Version:** set it only in `Cargo.toml`. The executable and the installer take it from there.
 
