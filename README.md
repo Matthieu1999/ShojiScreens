@@ -9,8 +9,10 @@ Windows display language.
 
 ## Install
 
-Run `ShojiScreens-Setup-<version>.exe`. Until the first release, it is the `ShojiScreens-Setup`
-artifact of a [CI run](https://github.com/Matthieu1999/ShojiScreens/actions). The installer:
+Download `ShojiScreens-Setup-<version>.exe` from the
+[releases](https://github.com/Matthieu1999/ShojiScreens/releases) and run it. Windows SmartScreen
+may warn about an unknown publisher: the installer is not signed with a paid certificate. Choose
+"More info", then "Run anyway". The installer:
 
 - installs ShojiScreens for your account only, without administrator rights;
 - adds it to the Start menu, so Windows search finds it;
@@ -25,8 +27,10 @@ install it again.
 
 Click **Check for updates** in the General tab. ShojiScreens never checks on its own.
 - **Check:** it compares its version with the latest release on GitHub.
-- **Install:** if a newer one exists, **Download and install** fetches its installer. ShojiScreens
-  checks the installer against the SHA-256 digest GitHub publishes, then starts it with its usual steps.
+- **Install:** if a newer one exists, **Download and install** fetches its installer and the
+  installer's signature. ShojiScreens starts the installer, with its usual steps, only if it is signed
+  with the project's release key, whose public half is built into ShojiScreens. A release changed by
+  anyone without that key is refused, even on GitHub.
 
 ## Snap bar
 
@@ -203,6 +207,7 @@ The pre-push hook builds both before every push. GitHub builds them again after 
     updates against a local server. It then also allows `http` addresses. Published builds ignore it.
   - Releases must attach `ShojiScreens-Setup-<version>.exe`, which is the file the update looks for.
 - **Version:** set it only in `Cargo.toml`. The executable and the installer take it from there.
+- **Releases:** see [Publishing a release](#publishing-a-release).
 
 Enable the git hooks once per clone:
 
@@ -220,6 +225,34 @@ git config core.hooksPath .githooks
 - `reference-transaction` then marks the pushed commit as passed on GitHub, with the `local-ci` status
   that pull requests require. It needs the GitHub CLI (`gh`), signed in. GitHub does not run the CI on
   pull requests.
+
+## Publishing a release
+
+Installers are signed with the project's release key: an ECDSA P-256 key, free, made and kept by
+the owner. The app embeds its public half, `installer\release-key.pub`, and installs an update only
+if its installer carries a valid signature. No paid code signing certificate is involved, so
+Windows SmartScreen still warns on a first install from the browser.
+
+Once, create the key, outside the repository, and keep a copy of the file and its password
+somewhere safe:
+
+```
+.\scripts\new-release-key.ps1 -Pfx D:\keys\shojiscreens-release.pfx
+```
+
+Whoever has that file and its password can sign updates. Without it, installed versions can no
+longer update themselves: a new key means one update downloaded by hand.
+
+Then, for each release, from an up-to-date `main` whose CI has passed, with the version raised in
+`Cargo.toml` and the notes in a Markdown file:
+
+```
+.\scripts\release.ps1 -Pfx D:\keys\shojiscreens-release.pfx -Notes notes.md
+```
+
+It builds the release and the installer, signs the installer (`scripts\sign-release.ps1`), and
+publishes `v<version>` with `ShojiScreens-Setup-<version>.exe` and `ShojiScreens-Setup-<version>.exe.sig`,
+the names the app looks for. `-DryRun` builds and signs without publishing.
 
 ## License
 
