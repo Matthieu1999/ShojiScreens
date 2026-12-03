@@ -42,8 +42,29 @@ msgstr "Descendre"
 msgid "Remove"
 msgstr "Retirer"
 
-msgid "Add to the snap bar"
-msgstr "Ajouter à la barre"
+msgid "Layouts in the snap bar"
+msgstr "Dispositions de la barre"
+
+msgid "Add layouts"
+msgstr "Ajouter des dispositions"
+
+msgid "Drag a layout to change its place, or use the menu at the end of its row."
+msgstr "Faites glisser une disposition pour changer sa place, ou utilisez le menu au bout de sa ligne."
+
+msgid "Options for {}"
+msgstr "Options de {}"
+
+msgid "Alt+Up and Alt+Down move it. Delete removes it."
+msgstr "Alt+Haut et Alt+Bas la déplacent. Suppr la retire."
+
+msgid "Add layouts to the snap bar"
+msgstr "Ajouter des dispositions à la barre"
+
+msgid "Click a layout to add it. Click a checked one to take it out."
+msgstr "Cliquez sur une disposition pour l’ajouter. Cliquez sur une disposition cochée pour la retirer."
+
+msgid "Done"
+msgstr "Terminé"
 
 msgid "Layouts"
 msgstr "Dispositions"

@@ -1,10 +1,11 @@
-import { AboutSlint, Button, CheckBox, ComboBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ScrollView, SpinBox, Switch, TabWidget, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListView, Palette, ScrollView, SpinBox, Switch, VerticalBox } from "std-widgets.slint";
 
 // Rectangles are fractions of the area they are drawn in.
 export struct Zone { x: float, y: float, w: float, h: float }
 export struct ZoneView { x: float, y: float, w: float, h: float, number: int, selected: bool }
 export struct DividerView { id: int, vertical: bool, at: float, start: float, end: float }
-export struct LayoutItem { id: string, name: string, builtin: bool, zones: [Zone] }
+// `chosen`: highlighted in a grid list (the preset's grid, or a layout already in the snap bar).
+export struct LayoutItem { id: string, name: string, builtin: bool, zones: [Zone], chosen: bool }
 export struct MonitorItem { name: string, number: int, primary: bool, x: float, y: float, w: float, h: float }
 export struct PresetItem { name: string, apps: int }
 // A zone of a monitor on the preset map, with the app it holds: `app` is empty for a free zone.
@@ -252,6 +253,308 @@ component ArrowButton inherits Rectangle {
     }
 }
 
+// Dots drawn as shapes, since a font may lack the glyphs: a drag handle (2 × 3) or "more" (3 × 1).
+component Dots inherits Rectangle {
+    in property <int> columns;
+    in property <int> rows;
+    in property <brush> dot-color: Palette.alternate-foreground;
+    width: self.columns * 6px - 3px;
+    height: self.rows * 6px - 3px;
+    for k in root.columns * root.rows: Rectangle {
+        x: mod(k, root.columns) * 6px;
+        y: floor(k / root.columns) * 6px;
+        width: 3px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.dot-color;
+    }
+}
+
+// A small borderless button showing three dots, as in Windows lists. From the keyboard it also
+// moves its row (Alt+Up, Alt+Down) and removes it (Delete): Slint menus are not exposed to
+// screen readers, so these keep the list usable without a mouse.
+component MoreButton inherits FocusScope {
+    in property <string> label;
+    callback clicked();
+    callback move(int);
+    callback remove();
+    width: 32px;
+    height: 32px;
+    focus-on-click: false;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-description: @tr("Alt+Up and Alt+Down move it. Delete removes it.");
+    accessible-action-default => { root.clicked(); }
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") {
+            root.clicked();
+            return accept;
+        }
+        if (event.modifiers.alt && event.text == Key.UpArrow) {
+            root.move(-1);
+            return accept;
+        }
+        if (event.modifiers.alt && event.text == Key.DownArrow) {
+            root.move(1);
+            return accept;
+        }
+        if (event.text == Key.Delete) {
+            root.remove();
+            return accept;
+        }
+        return reject;
+    }
+    Rectangle {
+        border-radius: 4px;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: Palette.accent-background;
+        background: touch.pressed ? Palette.alternate-background : touch.has-hover ? Palette.border : transparent;
+        Dots {
+            columns: 3;
+            rows: 1;
+            dot-color: Palette.foreground;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// A layout of the snap bar, in its list. Drag it to move it; its menu (right-click or ⋯) moves
+// or removes it, also from the keyboard.
+component FavoriteRow inherits Rectangle {
+    in property <LayoutItem> layout;
+    in property <float> ratio;
+    in property <bool> first;
+    in property <bool> last;
+    // Where it will land while it is dragged, and the copy that follows the cursor.
+    in property <bool> placeholder;
+    in property <bool> lifted;
+    // How far it has been dragged; whether the drag ended with a release (true) or was cancelled.
+    callback drag(length);
+    callback drop(bool);
+    callback move(int);
+    callback remove();
+    // Set on the row a layout was just moved to, so the keyboard focus follows it.
+    in property <bool> take-focus;
+    callback focus-taken();
+    // Where the cursor grabbed it, in window coordinates: the row moves under the cursor.
+    property <length> start;
+    // Both: rows may be reused or rebuilt when the list changes.
+    init => { root.focus-more(); }
+    changed take-focus => { root.focus-more(); }
+    function focus-more() {
+        if (root.take-focus) {
+            more.focus();
+            root.focus-taken();
+        }
+    }
+    accessible-role: list-item;
+    accessible-label: root.layout.name;
+    menu-area := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: @tr("Move up");
+                enabled: !root.first;
+                activated => { root.move(-1); }
+            }
+            MenuItem {
+                title: @tr("Move down");
+                enabled: !root.last;
+                activated => { root.move(1); }
+            }
+            MenuItem {
+                title: @tr("Remove");
+                activated => { root.remove(); }
+            }
+        }
+        Rectangle {
+            y: 3px;
+            height: parent.height - 6px;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: root.placeholder ? Palette.accent-background : Palette.border;
+            background: root.placeholder ? transparent : root.lifted || touch.has-hover ? Palette.control-background : Palette.alternate-background;
+            drop-shadow-blur: root.lifted ? 14px : 0px;
+            drop-shadow-color: #00000050;
+            touch := TouchArea {
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                        root.start = self.absolute-position.y + self.pressed-y;
+                    } else if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                        root.drop(true);
+                    } else if (event.kind == PointerEventKind.cancel) {
+                        root.drop(false);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.drag(self.absolute-position.y + self.mouse-y - root.start);
+                    }
+                }
+            }
+            Rectangle {
+                opacity: root.placeholder ? 0 : 1;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        Dots {
+                            columns: 2;
+                            rows: 3;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Thumb {
+                            zones: root.layout.zones;
+                            ratio: root.ratio;
+                            width: min(88px, 48px * root.ratio);
+                        }
+                    }
+                    Text {
+                        text: root.layout.name;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        more := MoreButton {
+                            label: @tr("Options for {}", root.layout.name);
+                            move(step) => { root.move(step); }
+                            remove => { root.remove(); }
+                            clicked => {
+                                menu-area.show({
+                                    x: self.absolute-position.x - root.absolute-position.x,
+                                    y: self.absolute-position.y - root.absolute-position.y + self.height,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Layouts grouped by kind, as tiles. A chosen tile has an accent border and a check.
+component LayoutGroups inherits VerticalLayout {
+    in property <[GridGroup]> groups;
+    in property <float> ratio: 16 / 9;
+    callback picked(string);
+    spacing: 10px;
+    alignment: start;
+    for g in root.groups: VerticalLayout {
+        spacing: 6px;
+        Text {
+            text: g.kind == 0 ? @tr("Favorites on this monitor")
+                : g.kind == 1 ? @tr("Columns")
+                : g.kind == 2 ? @tr("Rows")
+                : g.kind == 3 ? @tr("Grids")
+                : g.kind == 4 ? @tr("Other layouts")
+                : @tr("Your layouts");
+            font-size: 12px;
+            font-weight: 600;
+            color: Palette.alternate-foreground;
+        }
+        cells := Rectangle {
+            property <int> columns: max(1, floor(self.width / 124px));
+            height: ceil(g.grids.length / self.columns) * 96px;
+            for l[i] in g.grids: Rectangle {
+                x: mod(i, cells.columns) * 124px;
+                y: floor(i / cells.columns) * 96px;
+                width: 116px;
+                height: 88px;
+                border-radius: 6px;
+                border-width: l.chosen ? 2px : 1px;
+                border-color: l.chosen ? Palette.accent-background : choice-touch.has-hover ? Palette.foreground : Palette.border;
+                background: Palette.background;
+                accessible-role: button;
+                accessible-label: l.name;
+                accessible-item-selected: l.chosen;
+                accessible-action-default => { root.picked(l.id); }
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Thumb {
+                            zones: l.zones;
+                            ratio: root.ratio;
+                            width: min(104px, 54px * root.ratio);
+                        }
+                    }
+                    Text {
+                        text: l.name;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                if l.chosen: Rectangle {
+                    x: parent.width - self.width - 4px;
+                    y: 4px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Palette.accent-background;
+                    Text {
+                        text: "✓";
+                        font-size: 11px;
+                        font-weight: 700;
+                        color: Palette.accent-foreground;
+                    }
+                }
+                choice-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.picked(l.id); }
+                }
+            }
+        }
+    }
+    if root.groups.length == 0: Hint { text: @tr("No grid matches."); }
+}
+
+// A tab of the bar at the top of the window.
+component NavTab inherits Rectangle {
+    in property <string> title;
+    in property <bool> current;
+    in property <bool> focused;
+    callback clicked();
+    horizontal-stretch: 1;
+    min-width: label.preferred-width + 24px;
+    height: 34px;
+    border-radius: 6px;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Palette.accent-background;
+    background: root.current || touch.pressed ? Palette.control-background : touch.has-hover ? Palette.alternate-background : transparent;
+    accessible-role: tab;
+    accessible-label: root.title;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.current;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.title;
+        font-weight: root.current ? 600 : 400;
+        color: root.current ? Palette.foreground : Palette.alternate-foreground;
+    }
+    if root.current: Rectangle {
+        y: parent.height - self.height;
+        width: 20px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Palette.accent-background;
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 // A monitor of a preset: whether the preset uses it, and its grid. The arrows try the grids in
 // turn, the monitor's snap bar layouts first; the grid itself opens the list of every grid.
 component PresetMonitorCard inherits Rectangle {
@@ -372,13 +675,16 @@ export component SettingsWindow inherits Window {
     in-out property <bool> monitor-snap-bar;
     in-out property <bool> monitor-own-favorites;
     in property <[LayoutItem]> favorites;
-    in property <[string]> layout-names;
+    // Every layout, for the "Add layouts" list: those already in the snap bar are chosen.
+    in property <[GridGroup]> snap-groups;
     callback select-monitor(int);
     callback set-snap-bar(bool);
     callback set-own-favorites(bool);
+    // From one place in the list to another.
     callback move-favorite(int, int);
     callback remove-favorite(int);
-    callback add-favorite(int);
+    // Adds a layout to the snap bar, or removes it if it is there: by layout id.
+    callback toggle-favorite(string);
 
     // Layouts
     in property <[LayoutItem]> layouts;
@@ -443,7 +749,7 @@ export component SettingsWindow inherits Window {
     in property <bool> picker-open;
     in property <string> picker-monitor;
     in property <float> picker-ratio: 16 / 9;
-    in property <string> picker-current;
+    // The preset's grid on that monitor is the chosen one.
     in property <[GridGroup]> grid-groups;
     in-out property <string> grid-query;
     callback toggle-grid-picker(int);
@@ -474,10 +780,71 @@ export component SettingsWindow inherits Window {
     in property <int> notice;
     in property <string> notice-text;
 
+    // The tab shown: 0 Monitors, 1 Layouts, 2 Presets, 3 General, 4 Help.
+    property <int> tab;
+
     VerticalLayout {
-        TabWidget {
-            Tab {
-                title: @tr("Monitors");
+        // The tabs, centered: they follow the window's width up to a point, then stay put.
+        Page {
+            content-width: 620px;
+            padding: 8px;
+            nav := FocusScope {
+                focus-on-click: false;
+                accessible-role: tab-list;
+                key-pressed(event) => {
+                    if (event.text == Key.LeftArrow) {
+                        root.tab = max(0, root.tab - 1);
+                        return accept;
+                    }
+                    if (event.text == Key.RightArrow) {
+                        root.tab = min(4, root.tab + 1);
+                        return accept;
+                    }
+                    return reject;
+                }
+                HorizontalLayout {
+                    spacing: 4px;
+                    NavTab {
+                        title: @tr("Monitors");
+                        current: root.tab == 0;
+                        focused: self.current && nav.has-focus;
+                        clicked => { root.tab = 0; }
+                    }
+                    NavTab {
+                        title: @tr("Layouts");
+                        current: root.tab == 1;
+                        focused: self.current && nav.has-focus;
+                        clicked => { root.tab = 1; }
+                    }
+                    NavTab {
+                        title: @tr("Presets");
+                        current: root.tab == 2;
+                        focused: self.current && nav.has-focus;
+                        clicked => { root.tab = 2; }
+                    }
+                    NavTab {
+                        title: @tr("General");
+                        current: root.tab == 3;
+                        focused: self.current && nav.has-focus;
+                        clicked => { root.tab = 3; }
+                    }
+                    NavTab {
+                        title: @tr("Help");
+                        current: root.tab == 4;
+                        focused: self.current && nav.has-focus;
+                        clicked => { root.tab = 4; }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Palette.border;
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            Rectangle {
+                visible: root.tab == 0;
                 Page {
                     HorizontalBox {
                         VerticalBox {
@@ -525,7 +892,7 @@ export component SettingsWindow inherits Window {
                                 }
                             }
                         }
-                        VerticalBox {
+                        favorites-column := VerticalBox {
                             width: 420px;
                             Title { text: root.monitor-title; }
                             HorizontalLayout {
@@ -546,52 +913,86 @@ export component SettingsWindow inherits Window {
                                 checked <=> root.monitor-own-favorites;
                                 toggled => { root.set-own-favorites(self.checked); }
                             }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                padding-top: 8px;
+                                Text {
+                                    text: @tr("Layouts in the snap bar");
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
+                                    vertical-alignment: center;
+                                }
+                                add-button := Button {
+                                    text: @tr("Add layouts");
+                                    clicked => { add-popup.show(); }
+                                }
+                            }
                             Hint {
                                 text: root.monitor-own-favorites
                                     ? @tr("These layouts show only in this monitor's snap bar, in this order.")
                                     : @tr("These layouts show in the snap bar of every monitor without its own layouts, in this order.");
                             }
-                            ListView {
+                            Hint { text: @tr("Drag a layout to change its place, or use the menu at the end of its row."); }
+                            favorites-scroll := ScrollView {
                                 vertical-stretch: 1;
-                                for f[i] in root.favorites: HorizontalBox {
-                                    Thumb {
-                                        zones: f.zones;
+                                favorites-list := Rectangle {
+                                    property <length> row-height: 64px;
+                                    y: 0;
+                                    // The row being dragged (-1: none), how far, and the place it would take.
+                                    property <int> from: -1;
+                                    property <length> offset;
+                                    // The row whose menu button takes the focus, after a move.
+                                    property <int> focus-row: -1;
+                                    property <int> to: clamp(self.from + round(self.offset / self.row-height), 0, root.favorites.length - 1);
+                                    width: favorites-scroll.visible-width;
+                                    height: root.favorites.length * self.row-height;
+                                    for f[i] in root.favorites: FavoriteRow {
+                                        // While a row is dragged, the others make room for it where it would land.
+                                        y: (favorites-list.from < 0 ? i
+                                            : i == favorites-list.from ? favorites-list.to
+                                            : favorites-list.from < i && i <= favorites-list.to ? i - 1
+                                            : favorites-list.to <= i && i < favorites-list.from ? i + 1
+                                            : i) * favorites-list.row-height;
+                                        // Not when the list is rebuilt after the drop: rows would cross.
+                                        animate y {
+                                            duration: favorites-list.from >= 0 ? 150ms : 0ms;
+                                            easing: ease-out;
+                                        }
+                                        width: parent.width;
+                                        height: favorites-list.row-height;
+                                        layout: f;
                                         ratio: root.thumb-ratio;
-                                        width: 120px;
+                                        first: i == 0;
+                                        last: i == root.favorites.length - 1;
+                                        placeholder: i == favorites-list.from;
+                                        drag(offset) => {
+                                            favorites-list.from = i;
+                                            favorites-list.offset = offset;
+                                        }
+                                        drop(released) => {
+                                            if (released && favorites-list.from >= 0 && favorites-list.to != favorites-list.from) {
+                                                root.move-favorite(favorites-list.from, favorites-list.to);
+                                            }
+                                            favorites-list.from = -1;
+                                            favorites-list.offset = 0;
+                                        }
+                                        take-focus: i == favorites-list.focus-row;
+                                        focus-taken => { favorites-list.focus-row = -1; }
+                                        move(step) => {
+                                            root.move-favorite(i, i + step);
+                                            favorites-list.focus-row = clamp(i + step, 0, root.favorites.length - 1);
+                                        }
+                                        remove => { root.remove-favorite(i); }
                                     }
-                                    Text {
-                                        text: f.name;
-                                        horizontal-stretch: 1;
-                                        vertical-alignment: center;
-                                        overflow: elide;
+                                    if favorites-list.from >= 0: FavoriteRow {
+                                        y: clamp(favorites-list.from * favorites-list.row-height + favorites-list.offset, 0, (root.favorites.length - 1) * favorites-list.row-height);
+                                        width: parent.width;
+                                        height: favorites-list.row-height;
+                                        layout: root.favorites[favorites-list.from];
+                                        ratio: root.thumb-ratio;
+                                        lifted: true;
+                                        accessible-role: none;
                                     }
-                                    Button {
-                                        text: "↑";
-                                        enabled: i > 0;
-                                        accessible-label: @tr("Move up");
-                                        clicked => { root.move-favorite(i, -1); }
-                                    }
-                                    Button {
-                                        text: "↓";
-                                        enabled: i < root.favorites.length - 1;
-                                        accessible-label: @tr("Move down");
-                                        clicked => { root.move-favorite(i, 1); }
-                                    }
-                                    Button {
-                                        text: @tr("Remove");
-                                        clicked => { root.remove-favorite(i); }
-                                    }
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                add := ComboBox {
-                                    model: root.layout-names;
-                                    horizontal-stretch: 1;
-                                }
-                                Button {
-                                    text: @tr("Add to the snap bar");
-                                    clicked => { root.add-favorite(add.current-index); }
                                 }
                             }
                         }
@@ -599,8 +1000,8 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            Tab {
-                title: @tr("Layouts");
+            Rectangle {
+                visible: root.tab == 1;
                 Page {
                     HorizontalBox {
                         VerticalBox {
@@ -800,8 +1201,8 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            Tab {
-                title: @tr("Presets");
+            Rectangle {
+                visible: root.tab == 2;
                 Page {
                     HorizontalBox {
                         VerticalBox {
@@ -1044,67 +1445,12 @@ export component SettingsWindow inherits Window {
                                         }
                                         grid-scroll := ScrollView {
                                             height: 270px;
-                                            VerticalLayout {
+                                            LayoutGroups {
                                                 width: grid-scroll.visible-width;
                                                 padding-right: 8px;
-                                                spacing: 10px;
-                                                alignment: start;
-                                                for g in root.grid-groups: VerticalLayout {
-                                                    spacing: 6px;
-                                                    Text {
-                                                        text: g.kind == 0 ? @tr("Favorites on this monitor")
-                                                            : g.kind == 1 ? @tr("Columns")
-                                                            : g.kind == 2 ? @tr("Rows")
-                                                            : g.kind == 3 ? @tr("Grids")
-                                                            : g.kind == 4 ? @tr("Other layouts")
-                                                            : @tr("Your layouts");
-                                                        font-size: 12px;
-                                                        font-weight: 600;
-                                                        color: Palette.alternate-foreground;
-                                                    }
-                                                    cells := Rectangle {
-                                                        property <int> columns: max(1, floor(self.width / 124px));
-                                                        height: ceil(g.grids.length / self.columns) * 96px;
-                                                        for l[i] in g.grids: Rectangle {
-                                                            x: mod(i, cells.columns) * 124px;
-                                                            y: floor(i / cells.columns) * 96px;
-                                                            width: 116px;
-                                                            height: 88px;
-                                                            border-radius: 6px;
-                                                            border-width: l.id == root.picker-current ? 2px : 1px;
-                                                            border-color: l.id == root.picker-current ? Palette.accent-background : choice-touch.has-hover ? Palette.foreground : Palette.border;
-                                                            background: Palette.background;
-                                                            accessible-role: button;
-                                                            accessible-label: l.name;
-                                                            accessible-item-selected: l.id == root.picker-current;
-                                                            accessible-action-default => { root.pick-grid(l.id); }
-                                                            VerticalLayout {
-                                                                padding: 6px;
-                                                                spacing: 4px;
-                                                                alignment: center;
-                                                                HorizontalLayout {
-                                                                    alignment: center;
-                                                                    Thumb {
-                                                                        zones: l.zones;
-                                                                        ratio: root.picker-ratio;
-                                                                        width: min(104px, 54px * root.picker-ratio);
-                                                                    }
-                                                                }
-                                                                Text {
-                                                                    text: l.name;
-                                                                    font-size: 11px;
-                                                                    horizontal-alignment: center;
-                                                                    overflow: elide;
-                                                                }
-                                                            }
-                                                            choice-touch := TouchArea {
-                                                                mouse-cursor: pointer;
-                                                                clicked => { root.pick-grid(l.id); }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                if root.grid-groups.length == 0: Hint { text: @tr("No grid matches."); }
+                                                groups: root.grid-groups;
+                                                ratio: root.picker-ratio;
+                                                picked(id) => { root.pick-grid(id); }
                                             }
                                         }
                                         Hint { text: @tr("Favorites are this monitor's snap bar grids, from the Monitors tab. New grids are made in the Layouts tab."); }
@@ -1231,8 +1577,8 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            Tab {
-                title: @tr("General");
+            Rectangle {
+                visible: root.tab == 3;
                 general := ScrollView {
                     content-width: self.visible-width;
                     Page {
@@ -1367,8 +1713,8 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            Tab {
-                title: @tr("Help");
+            Rectangle {
+                visible: root.tab == 4;
                 help := ScrollView {
                     content-width: self.visible-width;
                     Page {
@@ -1450,6 +1796,53 @@ export component SettingsWindow inherits Window {
                 text: root.error;
                 color: white;
                 overflow: elide;
+            }
+        }
+    }
+
+    // Every layout, to add to the snap bar or take out of it. It opens beside the list, which
+    // changes as layouts are picked, and stays open so that several can be.
+    add-popup := PopupWindow {
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        width: min(root.width - 32px, 560px);
+        x: max(16px, favorites-column.absolute-position.x - self.width);
+        y: add-button.absolute-position.y;
+        Rectangle {
+            background: Palette.alternate-background;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Palette.border;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000060;
+            VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Add layouts to the snap bar");
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: @tr("Done");
+                        clicked => { add-popup.close(); }
+                    }
+                }
+                Hint { text: @tr("Click a layout to add it. Click a checked one to take it out."); }
+                snap-scroll := ScrollView {
+                    // As tall as the list, within the window.
+                    height: max(100px, min(snap-list.preferred-height, root.height - add-popup.y - 110px));
+                    snap-list := LayoutGroups {
+                        width: snap-scroll.visible-width;
+                        padding-right: 8px;
+                        groups: root.snap-groups;
+                        ratio: root.thumb-ratio;
+                        picked(id) => { root.toggle-favorite(id); }
+                    }
+                }
             }
         }
     }
