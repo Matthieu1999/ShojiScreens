@@ -275,6 +275,8 @@ component Dots inherits Rectangle {
 // screen readers, so these keep the list usable without a mouse.
 component MoreButton inherits FocusScope {
     in property <string> label;
+    // The keys it takes, for screen readers.
+    in property <string> keys;
     callback clicked();
     callback move(int);
     callback remove();
@@ -283,7 +285,7 @@ component MoreButton inherits FocusScope {
     focus-on-click: false;
     accessible-role: button;
     accessible-label: root.label;
-    accessible-description: @tr("Alt+Up and Alt+Down move it. Delete removes it.");
+    accessible-description: root.keys;
     accessible-action-default => { root.clicked(); }
     key-pressed(event) => {
         if (event.text == Key.Return || event.text == " ") {
@@ -413,6 +415,7 @@ component FavoriteRow inherits Rectangle {
                         alignment: center;
                         more := MoreButton {
                             label: @tr("Options for {}", root.layout.name);
+                            keys: @tr("Alt+Up and Alt+Down move it. Delete removes it.");
                             move(step) => { root.move(step); }
                             remove => { root.remove(); }
                             clicked => {
@@ -422,6 +425,198 @@ component FavoriteRow inherits Rectangle {
                                 });
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A layout to shape: select a zone with a click, drag a line to resize the zones next to it.
+component LayoutCanvas inherits Rectangle {
+    in property <[ZoneView]> zones;
+    in property <[DividerView]> dividers;
+    in property <float> ratio: 16 / 9;
+    in property <bool> editable;
+    callback select-zone(int);
+    callback move-divider(int, float, bool);
+    callback divider-released();
+    canvas := Rectangle {
+        width: min(parent.width, parent.height * root.ratio);
+        height: self.width / root.ratio;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: 8px;
+        background: Palette.alternate-background;
+        for z in root.zones: Rectangle {
+            x: z.x * canvas.width + 3px;
+            y: z.y * canvas.height + 3px;
+            width: max(0px, z.w * canvas.width - 6px);
+            height: max(0px, z.h * canvas.height - 6px);
+            border-radius: 6px;
+            background: z.selected ? Palette.accent-background : Palette.control-background;
+            border-width: 1px;
+            border-color: Palette.border;
+            accessible-role: button;
+            accessible-label: @tr("Zone {}", z.number);
+            accessible-action-default => { root.select-zone(z.number - 1); }
+            Text {
+                text: z.number;
+                font-size: 22px;
+                font-weight: 600;
+                color: z.selected ? Palette.accent-foreground : Palette.foreground;
+            }
+            TouchArea {
+                clicked => { root.select-zone(z.number - 1); }
+            }
+        }
+        for d in root.dividers: TouchArea {
+            property <length> grab: 12px;
+            property <bool> free;
+            // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
+            x: d.vertical ? d.at * canvas.width - self.grab / 2 : d.start * canvas.width + self.grab / 2;
+            y: d.vertical ? d.start * canvas.height + self.grab / 2 : d.at * canvas.height - self.grab / 2;
+            width: d.vertical ? self.grab : max(0px, (d.end - d.start) * canvas.width - self.grab);
+            height: d.vertical ? max(0px, (d.end - d.start) * canvas.height - self.grab) : self.grab;
+            enabled: root.editable;
+            mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+            // Keyboard and screen reader users move lines by 1 % steps.
+            accessible-role: slider;
+            accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
+            accessible-value: round(d.at * 100) + "%";
+            accessible-enabled: root.editable;
+            accessible-action-increment => {
+                root.move-divider(d.id, d.at + 0.01, true);
+                root.divider-released();
+            }
+            accessible-action-decrement => {
+                root.move-divider(d.id, d.at - 0.01, true);
+                root.divider-released();
+            }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.free = e.modifiers.alt;
+                } else if (e.kind == PointerEventKind.up) {
+                    root.divider-released();
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    // Keep the line where it was grabbed, relative to the cursor.
+                    root.move-divider(d.id, d.vertical
+                        ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / canvas.width
+                        : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / canvas.height, self.free);
+                }
+            }
+            Rectangle {
+                x: d.vertical ? (parent.width - self.width) / 2 : 0;
+                y: d.vertical ? 0 : (parent.height - self.height) / 2;
+                width: d.vertical ? 4px : parent.width;
+                height: d.vertical ? parent.height : 4px;
+                border-radius: 2px;
+                background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
+            }
+        }
+    }
+}
+
+// What can be done to the selected zone of a layout.
+component ZoneTools inherits HorizontalLayout {
+    // A zone is selected, and the layout can change.
+    in property <bool> enabled;
+    in property <bool> can-remove;
+    callback split(bool);
+    callback remove();
+    spacing: 8px;
+    alignment: start;
+    Button {
+        text: @tr("Split into columns");
+        enabled: root.enabled;
+        clicked => { root.split(true); }
+    }
+    Button {
+        text: @tr("Split into rows");
+        enabled: root.enabled;
+        clicked => { root.split(false); }
+    }
+    Button {
+        text: @tr("Remove zone");
+        enabled: root.enabled && root.can-remove;
+        clicked => { root.remove(); }
+    }
+}
+
+// A layout in the Layouts tab: click it to see or edit it; its menu (right-click or ⋯)
+// duplicates or deletes it.
+component LayoutRow inherits Rectangle {
+    in property <LayoutItem> layout;
+    in property <float> ratio;
+    in property <bool> selected;
+    callback clicked();
+    callback duplicate();
+    callback remove();
+    height: 64px;
+    border-radius: 6px;
+    background: root.selected ? Palette.selection-background : touch.has-hover ? Palette.alternate-background : transparent;
+    accessible-role: list-item;
+    accessible-label: root.layout.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    menu-area := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: @tr("Duplicate");
+                activated => { root.duplicate(); }
+            }
+            if !root.layout.builtin: MenuItem {
+                title: @tr("Delete");
+                activated => { root.remove(); }
+            }
+        }
+        touch := TouchArea {
+            clicked => { root.clicked(); }
+        }
+        HorizontalLayout {
+            padding: 8px;
+            // Clear of the list's scroll bar.
+            padding-right: 14px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Thumb {
+                    zones: root.layout.zones;
+                    ratio: root.ratio;
+                    width: min(84px, 46px * root.ratio);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.layout.name;
+                    overflow: elide;
+                }
+                Hint {
+                    text: root.layout.builtin ? @tr("Built-in") : root.layout.id;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                more := MoreButton {
+                    label: @tr("Options for {}", root.layout.name);
+                    keys: root.layout.builtin ? "" : @tr("Delete deletes it.");
+                    remove => {
+                        if (!root.layout.builtin) {
+                            root.remove();
+                        }
+                    }
+                    clicked => {
+                        menu-area.show({
+                            x: self.absolute-position.x - root.absolute-position.x,
+                            y: self.absolute-position.y - root.absolute-position.y + self.height,
+                        });
                     }
                 }
             }
@@ -690,9 +885,18 @@ export component SettingsWindow inherits Window {
     callback divider-released();
     callback split-zone(bool);
     callback remove-zone();
-    callback new-grid(int, int);
     callback duplicate-layout();
     callback delete-layout();
+    // A new layout being made: the editor shows it until it is created or cancelled.
+    in property <bool> draft-open;
+    in-out property <string> draft-name;
+    in-out property <int> draft-columns: 3;
+    in-out property <int> draft-rows: 2;
+    callback new-draft();
+    callback draft-grid(int, int);
+    callback cancel-draft();
+    // With the name typed, empty for the grid's own name.
+    callback create-draft(string);
 
     // General
     in-out property <bool> start-with-windows;
@@ -991,68 +1195,43 @@ export component SettingsWindow inherits Window {
                 Page {
                     HorizontalBox {
                         VerticalBox {
-                            width: 320px;
-                            ListView {
-                                vertical-stretch: 1;
-                                for l[i] in root.layouts: Rectangle {
-                                    height: 64px;
-                                    border-radius: 6px;
-                                    background: i == root.selected-layout ? Palette.selection-background : transparent;
-                                    accessible-role: list-item;
-                                    accessible-label: l.name;
-                                    accessible-item-selected: i == root.selected-layout;
-                                    accessible-action-default => { root.select-layout(i); }
-                                    HorizontalLayout {
-                                        padding: 8px;
-                                        spacing: 12px;
-                                        Thumb {
-                                            zones: l.zones;
-                                            ratio: root.thumb-ratio;
-                                            width: 84px;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Text {
-                                                text: l.name;
-                                                overflow: elide;
-                                            }
-                                            Hint {
-                                                text: l.builtin ? @tr("Built-in") : l.id;
-                                                wrap: no-wrap;
-                                                overflow: elide;
-                                            }
-                                        }
-                                    }
-                                    TouchArea {
-                                        clicked => { root.select-layout(i); }
-                                    }
-                                }
-                            }
-                            Hint { text: @tr("New grid, then shape it in the editor:"); }
+                            width: 340px;
                             HorizontalLayout {
-                                spacing: 6px;
-                                cols := SpinBox {
-                                    minimum: 1;
-                                    maximum: 8;
-                                    value: 3;
-                                    width: 92px;
-                                    accessible-label: @tr("Columns");
-                                }
+                                spacing: 8px;
                                 Text {
-                                    text: "×";
+                                    text: @tr("All layouts");
+                                    font-weight: 600;
+                                    horizontal-stretch: 1;
                                     vertical-alignment: center;
                                 }
-                                rows := SpinBox {
-                                    minimum: 1;
-                                    maximum: 8;
-                                    value: 2;
-                                    width: 92px;
-                                    accessible-label: @tr("Rows");
-                                }
                                 Button {
-                                    text: @tr("Create");
-                                    clicked => { root.new-grid(cols.value, rows.value); }
+                                    text: @tr("New layout");
+                                    primary: true;
+                                    clicked => { root.new-draft(); }
+                                }
+                            }
+                            Hint { text: @tr("Click a layout to see or edit it. The menu at the end of its row duplicates or deletes it."); }
+                            ListView {
+                                // Rows are 64 px. A new or duplicated layout is added at the end:
+                                // bring the selected one into view.
+                                property <int> shown: root.selected-layout;
+                                changed shown => {
+                                    self.content-y = clamp(self.content-y, -self.shown * 64px, self.visible-height - (self.shown + 1) * 64px);
+                                }
+                                vertical-stretch: 1;
+                                for l[i] in root.layouts: LayoutRow {
+                                    layout: l;
+                                    ratio: root.thumb-ratio;
+                                    selected: i == root.selected-layout;
+                                    clicked => { root.select-layout(i); }
+                                    duplicate => {
+                                        root.select-layout(i);
+                                        root.duplicate-layout();
+                                    }
+                                    remove => {
+                                        root.select-layout(i);
+                                        root.delete-layout();
+                                    }
                                 }
                             }
                         }
@@ -1067,14 +1246,10 @@ export component SettingsWindow inherits Window {
                                     accessible-label: @tr("Layout name");
                                     edited(text) => { root.rename-layout(text); }
                                 }
-                                Button {
+                                if root.layout-builtin: Button {
                                     text: @tr("Duplicate");
+                                    primary: true;
                                     clicked => { root.duplicate-layout(); }
-                                }
-                                Button {
-                                    text: @tr("Delete");
-                                    enabled: !root.layout-builtin;
-                                    clicked => { root.delete-layout(); }
                                 }
                             }
                             Hint {
@@ -1082,105 +1257,22 @@ export component SettingsWindow inherits Window {
                                     ? @tr("Built-in layouts cannot be changed. Duplicate this one to edit a copy.")
                                     : @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}", root.layout-id);
                             }
-                            editor := Rectangle {
+                            LayoutCanvas {
                                 vertical-stretch: 1;
                                 min-height: 220px;
-                                canvas := Rectangle {
-                                    width: min(parent.width, parent.height * root.monitor-ratio);
-                                    height: self.width / root.monitor-ratio;
-                                    x: (parent.width - self.width) / 2;
-                                    y: (parent.height - self.height) / 2;
-                                    border-radius: 8px;
-                                    background: Palette.alternate-background;
-                                    for z in root.editor-zones: Rectangle {
-                                        x: z.x * canvas.width + 3px;
-                                        y: z.y * canvas.height + 3px;
-                                        width: max(0px, z.w * canvas.width - 6px);
-                                        height: max(0px, z.h * canvas.height - 6px);
-                                        border-radius: 6px;
-                                        background: z.selected ? Palette.accent-background : Palette.control-background;
-                                        border-width: 1px;
-                                        border-color: Palette.border;
-                                        accessible-role: button;
-                                        accessible-label: @tr("Zone {}", z.number);
-                                        accessible-action-default => { root.select-zone(z.number - 1); }
-                                        Text {
-                                            text: z.number;
-                                            font-size: 22px;
-                                            font-weight: 600;
-                                            color: z.selected ? Palette.accent-foreground : Palette.foreground;
-                                        }
-                                        TouchArea {
-                                            clicked => { root.select-zone(z.number - 1); }
-                                        }
-                                    }
-                                    for d in root.editor-dividers: TouchArea {
-                                        property <length> grab: 12px;
-                                        property <bool> free;
-                                        // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
-                                        x: d.vertical ? d.at * canvas.width - self.grab / 2 : d.start * canvas.width + self.grab / 2;
-                                        y: d.vertical ? d.start * canvas.height + self.grab / 2 : d.at * canvas.height - self.grab / 2;
-                                        width: d.vertical ? self.grab : max(0px, (d.end - d.start) * canvas.width - self.grab);
-                                        height: d.vertical ? max(0px, (d.end - d.start) * canvas.height - self.grab) : self.grab;
-                                        enabled: !root.layout-builtin;
-                                        mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
-                                        // Keyboard and screen reader users move lines by 1 % steps.
-                                        accessible-role: slider;
-                                        accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
-                                        accessible-value: round(d.at * 100) + "%";
-                                        accessible-enabled: !root.layout-builtin;
-                                        accessible-action-increment => {
-                                            root.move-divider(d.id, d.at + 0.01, true);
-                                            root.divider-released();
-                                        }
-                                        accessible-action-decrement => {
-                                            root.move-divider(d.id, d.at - 0.01, true);
-                                            root.divider-released();
-                                        }
-                                        pointer-event(e) => {
-                                            if (e.kind == PointerEventKind.down) {
-                                                self.free = e.modifiers.alt;
-                                            } else if (e.kind == PointerEventKind.up) {
-                                                root.divider-released();
-                                            }
-                                        }
-                                        moved => {
-                                            if (self.pressed) {
-                                                // Keep the line where it was grabbed, relative to the cursor.
-                                                root.move-divider(d.id, d.vertical
-                                                    ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / canvas.width
-                                                    : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / canvas.height, self.free);
-                                            }
-                                        }
-                                        Rectangle {
-                                            x: d.vertical ? (parent.width - self.width) / 2 : 0;
-                                            y: d.vertical ? 0 : (parent.height - self.height) / 2;
-                                            width: d.vertical ? 4px : parent.width;
-                                            height: d.vertical ? parent.height : 4px;
-                                            border-radius: 2px;
-                                            background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
-                                        }
-                                    }
-                                }
+                                zones: root.editor-zones;
+                                dividers: root.editor-dividers;
+                                ratio: root.monitor-ratio;
+                                editable: !root.layout-builtin;
+                                select-zone(z) => { root.select-zone(z); }
+                                move-divider(id, at, free) => { root.move-divider(id, at, free); }
+                                divider-released => { root.divider-released(); }
                             }
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Button {
-                                    text: @tr("Split into columns");
-                                    enabled: !root.layout-builtin && root.selected-zone >= 0;
-                                    clicked => { root.split-zone(true); }
-                                }
-                                Button {
-                                    text: @tr("Split into rows");
-                                    enabled: !root.layout-builtin && root.selected-zone >= 0;
-                                    clicked => { root.split-zone(false); }
-                                }
-                                Button {
-                                    text: @tr("Remove zone");
-                                    enabled: !root.layout-builtin && root.selected-zone >= 0 && root.editor-zones.length > 1;
-                                    clicked => { root.remove-zone(); }
-                                }
+                            ZoneTools {
+                                enabled: !root.layout-builtin && root.selected-zone >= 0;
+                                can-remove: root.editor-zones.length > 1;
+                                split(columns) => { root.split-zone(columns); }
+                                remove => { root.remove-zone(); }
                             }
                         }
                     }
@@ -1727,7 +1819,7 @@ export component SettingsWindow inherits Window {
                             HelpCard {
                                 number: 3;
                                 heading: @tr("Create your own layouts");
-                                Bullet { text: @tr("In Layouts, create a grid or duplicate a layout, then shape it in the editor."); }
+                                Bullet { text: @tr("In Layouts, click New layout: choose how many columns and rows, shape the grid, then create it. To start from another layout, duplicate it from its menu."); }
                                 Bullet { text: @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab one to place it freely."); }
                                 Bullet { text: @tr("Select a zone to split it into columns or rows, or to remove it."); }
                                 Bullet { text: @tr("Built-in layouts cannot be changed. Every change is saved at once."); }
@@ -1827,6 +1919,106 @@ export component SettingsWindow inherits Window {
                         groups: root.snap-groups;
                         ratio: root.thumb-ratio;
                         picked(id) => { root.toggle-favorite(id); }
+                    }
+                }
+            }
+        }
+    }
+
+    // A new layout: a grid to start from, shaped here before it joins the list.
+    if root.draft-open: Rectangle {
+        background: #00000090;
+        init => { draft-name-edit.focus(); }
+        // Clicks do not reach the page behind.
+        TouchArea { }
+        FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.cancel-draft();
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                width: min(root.width - 48px, 720px);
+                height: min(root.height - 48px, 640px);
+                background: Palette.background;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000080;
+                accessible-role: groupbox;
+                accessible-label: @tr("New layout");
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Title { text: @tr("New layout"); }
+                    draft-name-edit := LineEdit {
+                        text <=> root.draft-name;
+                        placeholder-text: @tr("Grid {} × {}", root.draft-columns, root.draft-rows);
+                        accessible-label: @tr("Layout name");
+                        accepted => { root.create-draft(root.draft-name); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: @tr("Columns");
+                            vertical-alignment: center;
+                        }
+                        SpinBox {
+                            value <=> root.draft-columns;
+                            minimum: 1;
+                            maximum: 8;
+                            width: 92px;
+                            accessible-label: @tr("Columns");
+                            edited => { root.draft-grid(root.draft-columns, root.draft-rows); }
+                        }
+                        Rectangle { width: 8px; }
+                        Text {
+                            text: @tr("Rows");
+                            vertical-alignment: center;
+                        }
+                        SpinBox {
+                            value <=> root.draft-rows;
+                            minimum: 1;
+                            maximum: 8;
+                            width: 92px;
+                            accessible-label: @tr("Rows");
+                            edited => { root.draft-grid(root.draft-columns, root.draft-rows); }
+                        }
+                    }
+                    Hint { text: @tr("Drag a line to resize the zones next to it; hold Alt while you grab it to place it freely. Select a zone to split or remove it. Changing the columns or rows starts the grid over."); }
+                    LayoutCanvas {
+                        vertical-stretch: 1;
+                        min-height: 140px;
+                        zones: root.editor-zones;
+                        dividers: root.editor-dividers;
+                        ratio: root.monitor-ratio;
+                        editable: true;
+                        select-zone(z) => { root.select-zone(z); }
+                        move-divider(id, at, free) => { root.move-divider(id, at, free); }
+                        divider-released => { root.divider-released(); }
+                    }
+                    ZoneTools {
+                        enabled: root.selected-zone >= 0;
+                        can-remove: root.editor-zones.length > 1;
+                        split(columns) => { root.split-zone(columns); }
+                        remove => { root.remove-zone(); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Button {
+                            text: @tr("Cancel");
+                            clicked => { root.cancel-draft(); }
+                        }
+                        Button {
+                            text: @tr("Create");
+                            primary: true;
+                            clicked => { root.create-draft(root.draft-name); }
+                        }
                     }
                 }
             }

@@ -66,8 +66,26 @@ msgstr "Dispositions"
 msgid "Built-in"
 msgstr "Intégrée"
 
-msgid "New grid, then shape it in the editor:"
-msgstr "Nouvelle grille, à façonner ensuite dans l’éditeur :"
+msgid "All layouts"
+msgstr "Toutes les dispositions"
+
+msgid "New layout"
+msgstr "Nouvelle disposition"
+
+msgid "Click a layout to see or edit it. The menu at the end of its row duplicates or deletes it."
+msgstr "Cliquez sur une disposition pour la voir ou la modifier. Le menu au bout de sa ligne la duplique ou la supprime."
+
+msgid "Delete deletes it."
+msgstr "Suppr la supprime."
+
+msgid "Grid {} × {}"
+msgstr "Grille {} × {}"
+
+msgid "Drag a line to resize the zones next to it; hold Alt while you grab it to place it freely. Select a zone to split or remove it. Changing the columns or rows starts the grid over."
+msgstr "Faites glisser une ligne pour redimensionner les zones voisines ; maintenez Alt en la saisissant pour la placer librement. Sélectionnez une zone pour la diviser ou la supprimer. Changer les colonnes ou les lignes recommence la grille."
+
+msgid "Cancel"
+msgstr "Annuler"
 
 msgid "Columns"
 msgstr "Colonnes"
@@ -240,8 +258,8 @@ msgstr "Faites glisser une fenêtre par sa barre de titre en haut d’un écran�
 msgid "Hover a zone: it lights up, and a preview shows where the window will go."
 msgstr "Survolez une zone : elle s’allume, et un aperçu montre où ira la fenêtre."
 
-msgid "In Layouts, create a grid or duplicate a layout, then shape it in the editor."
-msgstr "Dans Dispositions, créez une grille ou dupliquez une disposition, puis façonnez-la dans l’éditeur."
+msgid "In Layouts, click New layout: choose how many columns and rows, shape the grid, then create it. To start from another layout, duplicate it from its menu."
+msgstr "Dans Dispositions, cliquez sur Nouvelle disposition : choisissez le nombre de colonnes et de lignes, façonnez la grille, puis créez-la. Pour partir d’une autre disposition, dupliquez-la depuis son menu."
 
 msgid "In Monitors, add, remove and reorder the layouts of the snap bar."
 msgstr "Dans Écrans, ajoutez, retirez et réordonnez les dispositions de la barre d’ancrage."

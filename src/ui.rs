@@ -42,6 +42,9 @@ struct State {
     monitor: usize,
     /// Index in `settings.all_layouts()`: built-in layouts first.
     layout: usize,
+    /// A new layout being shaped in the "New layout" dialog, not saved yet: while there is one,
+    /// the editor works on it instead of the selected layout.
+    draft: Option<Layout>,
     zone: Option<usize>,
     dividers: Vec<Divider>,
     // Updated in place, so the line being dragged is not recreated under the cursor.
@@ -110,6 +113,7 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
         layout: 0,
         zone: None,
         dividers: Vec::new(),
+        draft: None,
         zones_model: Rc::new(VecModel::default()),
         dividers_model: Rc::new(VecModel::default()),
         presets: PresetsTab::default(),
@@ -266,12 +270,36 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_all(ui, s);
     });
-    on!(on_new_grid, |ui, s, cols, rows| {
-        let name = format!("{} {cols} × {rows}", tr("Grid"));
-        let id = s
-            .settings
-            .add_layout(Layout::grid("", &name, cols as usize, rows as usize));
+    on!(on_new_draft, |ui, s| {
+        s.draft = Some(new_grid(ui.get_draft_columns(), ui.get_draft_rows()));
+        s.zone = None;
+        ui.set_draft_name("".into());
+        ui.set_draft_open(true);
+        show_editor(ui, s);
+    });
+    on!(on_draft_grid, |ui, s, cols, rows| {
+        if s.draft.is_some() {
+            s.draft = Some(new_grid(cols, rows));
+            s.zone = None;
+            show_editor(ui, s);
+        }
+    });
+    on!(on_cancel_draft, |ui, s| {
+        s.draft = None;
+        s.zone = None;
+        ui.set_draft_open(false);
+        show_all(ui, s);
+    });
+    on!(on_create_draft, |ui, s, name| {
+        let Some(mut draft) = s.draft.take() else {
+            return;
+        };
+        if !name.trim().is_empty() {
+            draft.name = name.trim().into();
+        }
+        let id = s.settings.add_layout(draft);
         s.select(&id);
+        ui.set_draft_open(false);
         save(ui, s);
         show_all(ui, s);
     });
@@ -895,13 +923,17 @@ impl State {
 }
 
 impl State {
+    /// The layout the editor shows: the new one being made, or the selected one.
     fn selected(&self) -> Layout {
+        if let Some(draft) = &self.draft {
+            return draft.clone();
+        }
         let all = self.settings.all_layouts();
         all[self.layout.min(all.len() - 1)].clone()
     }
 
     fn is_builtin(&self) -> bool {
-        self.layout < layout::builtins().len()
+        self.draft.is_none() && self.layout < layout::builtins().len()
     }
 
     fn select(&mut self, id: &str) {
@@ -915,6 +947,9 @@ impl State {
     }
 
     fn custom_mut(&mut self) -> Option<&mut Layout> {
+        if self.draft.is_some() {
+            return self.draft.as_mut();
+        }
         let id = self.selected().id;
         self.settings.layouts.iter_mut().find(|l| l.id == id)
     }
@@ -1204,6 +1239,12 @@ fn group_model(groups: Vec<(i32, Vec<LayoutItem>)>) -> ModelRc<GridGroup> {
             })
             .collect(),
     )
+}
+
+/// A grid for the "New layout" dialog, named after its size until the user names it.
+fn new_grid(cols: i32, rows: i32) -> Layout {
+    let name = format!("{} {cols} × {rows}", tr("Grid"));
+    Layout::grid("", &name, cols.max(1) as usize, rows.max(1) as usize)
 }
 
 /// Moves the item at `from` to `to`, shifting those between. Out-of-range places change nothing.
@@ -1513,6 +1554,35 @@ mod tests {
         let order = grid_order(&s, "any monitor");
         assert_eq!(order[..2], ["rows-2", "columns-3"]);
         assert_eq!(order.len(), layout::builtins().len(), "each layout once");
+    }
+
+    #[test]
+    fn a_new_layout_is_shaped_apart_until_it_is_created() {
+        let mut s = State {
+            settings: Settings::default(),
+            monitors: Vec::new(),
+            monitor: 0,
+            layout: 0,
+            draft: None,
+            zone: None,
+            dividers: Vec::new(),
+            zones_model: Rc::new(VecModel::default()),
+            dividers_model: Rc::new(VecModel::default()),
+            preset: None,
+            presets: PresetsTab::default(),
+        };
+        assert!(s.is_builtin(), "the first layout is a built-in one");
+        s.draft = Some(new_grid(3, 2));
+        assert!(!s.is_builtin(), "the draft can be shaped");
+        s.custom_mut().unwrap().split_zone(0, Dir::Rows);
+        assert_eq!(s.selected().fractions().0.len(), 7);
+        assert!(s.settings.layouts.is_empty(), "nothing saved yet");
+        s.draft = None;
+        assert_eq!(
+            s.selected().fractions().0.len(),
+            2,
+            "back to the selected layout"
+        );
     }
 
     #[test]
