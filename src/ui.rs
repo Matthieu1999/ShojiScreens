@@ -180,12 +180,9 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_monitors(ui, s);
     });
-    on!(on_move_favorite, |ui, s, i, delta| {
+    on!(on_move_favorite, |ui, s, from, to| {
         if let Some(list) = s.favorites_mut() {
-            let (i, j) = (i as usize, (i + delta) as usize);
-            if i < list.len() && j < list.len() {
-                list.swap(i, j);
-            }
+            move_item(list, from, to);
         }
         save(ui, s);
         show_monitors(ui, s);
@@ -199,19 +196,12 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_monitors(ui, s);
     });
-    on!(on_add_favorite, |ui, s, i| {
-        let Some(id) = s
-            .settings
-            .all_layouts()
-            .get(i as usize)
-            .map(|l| l.id.clone())
-        else {
-            return;
-        };
-        if let Some(list) = s.favorites_mut()
-            && !list.contains(&id)
-        {
-            list.push(id);
+    on!(on_toggle_favorite, |ui, s, id| {
+        if let Some(list) = s.favorites_mut() {
+            match list.iter().position(|f| f.as_str() == id.as_str()) {
+                Some(i) => _ = list.remove(i),
+                None => list.push(id.to_string()),
+            }
         }
         save(ui, s);
         show_monitors(ui, s);
@@ -1148,38 +1138,24 @@ fn show_picker(ui: &SettingsWindow, s: &State) {
     let monitor = s.monitors.iter().find(|m| m.id == id);
     let query = s.presets.grid_query.trim().to_lowercase();
     let shown = |l: &Layout| query.is_empty() || l.name.to_lowercase().contains(&query);
-    let favorites: Vec<LayoutItem> = s
-        .settings
-        .favorites(&id)
-        .iter()
-        .filter(|l| shown(l))
-        .map(|l| item(l, false))
-        .collect();
-    let mut groups = vec![(0, favorites)];
-    let builtins = layout::builtins().len();
-    let all = s.settings.all_layouts();
-    for kind in 1..=5 {
-        let grids = all
-            .iter()
-            .enumerate()
-            .filter(|&(i, l)| shown(l) && kind == if i < builtins { kind_of(l) } else { 5 })
-            .map(|(i, l)| item(l, i < builtins))
-            .collect();
-        groups.push((kind, grids));
-    }
-    let groups: Vec<GridGroup> = groups
-        .into_iter()
-        .filter(|(_, grids)| !grids.is_empty())
-        .map(|(kind, grids)| GridGroup {
-            kind,
-            grids: model(grids),
-        })
-        .collect();
     let current = s
         .current_preset()
         .and_then(|p| p.monitors.get(&id))
         .map(|m| m.layout.clone())
         .unwrap_or_default();
+    let chosen = |l: &Layout| l.id == current;
+    let favorites: Vec<LayoutItem> = s
+        .settings
+        .favorites(&id)
+        .iter()
+        .filter(|l| shown(l))
+        .map(|l| LayoutItem {
+            chosen: chosen(l),
+            ..item(l, false)
+        })
+        .collect();
+    let mut groups = vec![(0, favorites)];
+    groups.extend(layout_groups(&s.settings, shown, chosen));
     ui.set_picker_monitor(
         monitor
             .map(|m| format!("{} · {}", m.number, m.name))
@@ -1187,9 +1163,56 @@ fn show_picker(ui: &SettingsWindow, s: &State) {
             .into(),
     );
     ui.set_picker_ratio(thumb_ratio(monitor.map_or(16.0 / 9.0, ratio)));
-    ui.set_picker_current(current.into());
-    ui.set_grid_groups(model(groups));
+    ui.set_grid_groups(group_model(groups));
     ui.set_picker_open(true);
+}
+
+/// Every layout that `shown` keeps, by group: 1 columns, 2 rows, 3 grids, 4 other built-ins,
+/// 5 the user's. `chosen` marks the ones to highlight.
+fn layout_groups(
+    settings: &Settings,
+    shown: impl Fn(&Layout) -> bool,
+    chosen: impl Fn(&Layout) -> bool,
+) -> Vec<(i32, Vec<LayoutItem>)> {
+    let builtins = layout::builtins().len();
+    let all = settings.all_layouts();
+    (1..=5)
+        .map(|kind| {
+            let grids = all
+                .iter()
+                .enumerate()
+                .filter(|&(i, l)| shown(l) && kind == if i < builtins { kind_of(l) } else { 5 })
+                .map(|(i, l)| LayoutItem {
+                    chosen: chosen(l),
+                    ..item(l, i < builtins)
+                })
+                .collect();
+            (kind, grids)
+        })
+        .collect()
+}
+
+/// The groups that hold a layout, for a grid list.
+fn group_model(groups: Vec<(i32, Vec<LayoutItem>)>) -> ModelRc<GridGroup> {
+    model(
+        groups
+            .into_iter()
+            .filter(|(_, grids)| !grids.is_empty())
+            .map(|(kind, grids)| GridGroup {
+                kind,
+                grids: model(grids),
+            })
+            .collect(),
+    )
+}
+
+/// Moves the item at `from` to `to`, shifting those between. Out-of-range places change nothing.
+fn move_item<T>(list: &mut Vec<T>, from: i32, to: i32) {
+    let (from, to) = (from as usize, to as usize);
+    if from < list.len() && to < list.len() {
+        let moved = list.remove(from);
+        list.insert(to, moved);
+    }
 }
 
 /// The panel of the zone being edited; the preset's apps when there is none.
@@ -1366,20 +1389,11 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
     let monitor = s.settings.monitor(id);
     ui.set_monitor_snap_bar(monitor.snap_bar);
     ui.set_monitor_own_favorites(monitor.uses_own_favorites());
-    let favorites: Vec<LayoutItem> = s
-        .settings
-        .favorites(id)
-        .iter()
-        .map(|l| item(l, false))
-        .collect();
+    let favorites = s.settings.favorites(id);
+    let in_bar = |l: &Layout| favorites.iter().any(|f| f.id == l.id);
+    ui.set_snap_groups(group_model(layout_groups(&s.settings, |_| true, in_bar)));
+    let favorites: Vec<LayoutItem> = favorites.iter().map(|l| item(l, false)).collect();
     ui.set_favorites(ModelRc::new(VecModel::from(favorites)));
-    let names: Vec<SharedString> = s
-        .settings
-        .all_layouts()
-        .iter()
-        .map(|l| l.name.clone().into())
-        .collect();
-    ui.set_layout_names(ModelRc::new(VecModel::from(names)));
 }
 
 fn show_layouts(ui: &SettingsWindow, s: &mut State) {
@@ -1458,6 +1472,7 @@ fn item(l: &Layout, builtin: bool) -> LayoutItem {
         name: l.name.clone().into(),
         builtin,
         zones: ModelRc::new(VecModel::from(zones)),
+        chosen: false,
     }
 }
 
@@ -1498,5 +1513,17 @@ mod tests {
         let order = grid_order(&s, "any monitor");
         assert_eq!(order[..2], ["rows-2", "columns-3"]);
         assert_eq!(order.len(), layout::builtins().len(), "each layout once");
+    }
+
+    #[test]
+    fn a_dragged_layout_lands_where_it_is_dropped() {
+        let mut list = vec!['a', 'b', 'c', 'd'];
+        move_item(&mut list, 0, 2);
+        assert_eq!(list, ['b', 'c', 'a', 'd']);
+        move_item(&mut list, 3, 0);
+        assert_eq!(list, ['d', 'b', 'c', 'a']);
+        move_item(&mut list, -1, 0);
+        move_item(&mut list, 0, 4);
+        assert_eq!(list, ['d', 'b', 'c', 'a'], "out of range: no change");
     }
 }
