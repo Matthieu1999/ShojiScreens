@@ -102,8 +102,10 @@ Each milestone ends with something usable, and each item is one pull request or 
 - One window per zone (custom layouts are there for other shapes). Two zones can hold the same
   app: each takes another of its windows, the most recently used first.
 - The settings show the monitors as arranged in Windows; a zone is clicked to choose its app.
-  Each monitor's grid is changed with arrows (its snap bar layouts first) or picked from a
-  grouped, searchable list. Apps in zones a new grid lacks are kept aside, not deleted.
+  A monitor's grid changes only through "Change layout…": the new grid is previewed on the map
+  with what will change, and kept once confirmed. Apps keep their zone when the new grid has it,
+  fill its empty zones otherwise, and are kept aside, not deleted, when no zone is left
+  (owner's choice, 2026-12-04: no arrows that could undo a preset by accident).
 - "Capture my windows" makes a preset from where the windows are.
 - Activate from the tray, the settings window, or `preset "<name>"` on the command line.
 - A disconnected monitor stays in the preset, shown as such, and is skipped on activation.

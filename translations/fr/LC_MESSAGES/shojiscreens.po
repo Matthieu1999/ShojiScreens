@@ -312,14 +312,8 @@ msgstr "Un préréglage place vos applications dans leurs zones en une fois. Cr�
 msgid "Activate"
 msgstr "Activer"
 
-msgid "Activate places each app in its zone. Try other grids with the arrows under each monitor: the map follows."
-msgstr "Activer place chaque application dans sa zone. Essayez d’autres grilles avec les flèches sous chaque écran : la carte suit."
-
 msgid "Activating \"{}\"…"
 msgstr "Activation de « {} »…"
-
-msgid "Apps in this preset"
-msgstr "Applications de ce préréglage"
 
 msgid "Apps marked \"Start it if it isn't open\" are started first."
 msgstr "Les applications marquées « La démarrer si elle n’est pas ouverte » sont d’abord démarrées."
@@ -333,15 +327,6 @@ msgstr "La capture crée un préréglage à partir de la position actuelle de vo
 msgid "Capture my windows"
 msgstr "Capturer mes fenêtres"
 
-msgid "Click a zone on a monitor to choose the app that goes there."
-msgstr "Cliquez sur une zone d’un écran pour choisir l’application qui y va."
-
-msgid "Close the grid list"
-msgstr "Fermer la liste des grilles"
-
-msgid "Close the zone"
-msgstr "Fermer la zone"
-
 msgid "Copied: {}"
 msgstr "Copié : {}"
 
@@ -351,29 +336,14 @@ msgstr "Copier la commande"
 msgid "Empty this zone"
 msgstr "Vider cette zone"
 
-msgid "Favorite · {} of {}"
-msgstr "Favorite · {} sur {}"
-
-msgid "Favorites are this monitor's snap bar grids, from the Monitors tab. New grids are made in the Layouts tab."
-msgstr "Les favorites sont les grilles de la barre d’ancrage de cet écran, réglées dans l’onglet Écrans. Les nouvelles grilles se créent dans l’onglet Dispositions."
-
 msgid "Favorites on this monitor"
 msgstr "Favorites de cet écran"
-
-msgid "Grid on {}: {}. Show every grid"
-msgstr "Grille de {} : {}. Afficher toutes les grilles"
 
 msgid "Grids"
 msgstr "Grilles"
 
-msgid "Grids for {}"
-msgstr "Grilles pour {}"
-
 msgid "In Presets, choose the monitors a preset arranges and a grid for each, then click a zone to choose its app. A zone holds one window."
 msgstr "Dans Préréglages, choisissez les écrans qu’un préréglage organise et une grille pour chacun, puis cliquez sur une zone pour choisir son application. Une zone contient une fenêtre."
-
-msgid "Next grid on {}"
-msgstr "Grille suivante sur {}"
 
 msgid "No app yet."
 msgstr "Aucune application pour l’instant."
@@ -386,9 +356,6 @@ msgstr "Aucune application ouverte ne correspond."
 
 msgid "No window fills a zone. Place your windows with the snap bar, then capture again."
 msgstr "Aucune fenêtre n’occupe une zone. Placez vos fenêtres avec la barre d’ancrage, puis recommencez la capture."
-
-msgid "Not connected: skipped when you activate."
-msgstr "Non connecté : ignoré à l’activation."
 
 msgid "Not used"
 msgstr "Non utilisé"
@@ -411,29 +378,17 @@ msgstr "Autres dispositions"
 msgid "Other programs"
 msgstr "Autres programmes"
 
-msgid "Pick a grid for each monitor you use, then click a zone to put an app in it."
-msgstr "Choisissez une grille pour chaque écran utilisé, puis cliquez sur une zone pour y mettre une application."
-
-msgid "Previous grid on {}"
-msgstr "Grille précédente sur {}"
-
 msgid "Programs from your presets show here."
 msgstr "Les programmes de vos préréglages s’affichent ici."
 
 msgid "Search apps"
 msgstr "Rechercher une application"
 
-msgid "Search grids"
-msgstr "Rechercher une grille"
-
 msgid "Some apps were not placed: {}"
 msgstr "Certaines applications n’ont pas été placées : {}"
 
 msgid "Start it if it isn't open"
 msgstr "La démarrer si elle n’est pas ouverte"
-
-msgid "Turn on at least one monitor below."
-msgstr "Activez au moins un écran ci-dessous."
 
 msgid "Use this monitor"
 msgstr "Utiliser cet écran"
@@ -459,9 +414,6 @@ msgstr "Zone {} de {} : {}"
 msgid "Zone {} · {}"
 msgstr "Zone {} · {}"
 
-msgid "Zone {} · {} · not in this grid"
-msgstr "Zone {} · {} · absente de cette grille"
-
 msgid "Zone {} · {} · started if closed"
 msgstr "Zone {} · {} · démarrée si fermée"
 
@@ -471,13 +423,161 @@ msgstr "« {} » activé."
 msgid "{} kept aside: this grid has fewer zones."
 msgstr "{} mis de côté : cette grille a moins de zones."
 
-msgid "{} of {}"
-msgstr "{} sur {}"
-
-msgid "{}: windows stay where they are"
-msgstr "{} : les fenêtres restent où elles sont"
-
 msgid "{n} app"
 msgid_plural "{n} apps"
 msgstr[0] "{n} application"
 msgstr[1] "{n} applications"
+
+msgid "Click to rename"
+msgstr "Cliquer pour renommer"
+
+msgid "Rename the preset"
+msgstr "Renommer le préréglage"
+
+msgid "Saved"
+msgstr "Enregistré"
+
+msgid "Empty name: the old one is kept"
+msgstr "Nom vide : ancien nom gardé"
+
+msgid "Press Enter to save · Escape to cancel"
+msgstr "Entrée pour valider · Échap pour annuler"
+
+msgid "Nothing to place yet: click a zone on the map to put an app in it."
+msgstr "Rien à placer pour l’instant : cliquez sur une zone de la carte pour y mettre une application."
+
+msgid "Places {} on {}."
+msgstr "Place {}, sur {}."
+
+msgid "{n} app in its zone"
+msgid_plural "{n} apps in their zones"
+msgstr[0] "{n} application dans sa zone"
+msgstr[1] "{n} applications dans leurs zones"
+
+msgid "{n} monitor"
+msgid_plural "{n} monitors"
+msgstr[0] "{n} écran"
+msgstr[1] "{n} écrans"
+
+msgid "Closed apps are not started."
+msgstr "Les applications fermées ne seront pas démarrées."
+
+msgid "{} is started if it is closed."
+msgstr "{} sera démarrée si elle est fermée."
+
+msgid "{} are started if they are closed."
+msgstr "{} seront démarrées si elles sont fermées."
+
+msgid "Click a monitor's name to choose its layout, then a zone to put an app in it."
+msgstr "Cliquez sur le nom d’un écran pour choisir sa disposition, puis sur une zone pour y placer une application."
+
+msgid "Preview: {}"
+msgstr "Aperçu : {}"
+
+msgid "Not used: the windows on this monitor stay where they are"
+msgstr "Non utilisé : les fenêtres de cet écran restent où elles sont"
+
+msgid "Preview: nothing changes until you confirm."
+msgstr "Aperçu : rien ne change tant que vous n’avez pas confirmé."
+
+msgid "Preset"
+msgstr "Préréglage"
+
+msgid "{} on {}"
+msgstr "{} sur {}"
+
+msgid "Apps"
+msgstr "Applications"
+
+msgid "Kept aside: no zone left on {}"
+msgstr "Mise de côté : plus de zone sur {}"
+
+msgid "Select a monitor or a zone on the map to change them here."
+msgstr "Sélectionnez un écran ou une zone sur la carte pour les modifier ici."
+
+msgid "Monitor"
+msgstr "Écran"
+
+msgid "{} · main monitor"
+msgstr "{} · écran principal"
+
+msgid "Close"
+msgstr "Fermer"
+
+msgid "Used by this preset"
+msgstr "Utilisé par ce préréglage"
+
+msgid "The windows on this monitor stay where they are when you activate this preset."
+msgstr "Les fenêtres de cet écran restent où elles sont quand vous activez ce préréglage."
+
+msgid "Layout"
+msgstr "Disposition"
+
+msgid "{} · {}"
+msgstr "{} · {}"
+
+msgid "{n} zone"
+msgid_plural "{n} zones"
+msgstr[0] "{n} zone"
+msgstr[1] "{n} zones"
+
+msgid "{n} app placed"
+msgid_plural "{n} apps placed"
+msgstr[0] "{n} application placée"
+msgstr[1] "{n} applications placées"
+
+msgid "Change layout…"
+msgstr "Changer de disposition…"
+
+msgid "Zones"
+msgstr "Zones"
+
+msgid "Zone {}: {}"
+msgstr "Zone {} : {}"
+
+msgid "Zone {}: choose an app"
+msgstr "Zone {} : choisir une application"
+
+msgid "+ Choose an app"
+msgstr "+ Choisir une application"
+
+msgid "Back to {}"
+msgstr "Retour à {}"
+
+msgid "Replace with"
+msgstr "Remplacer par"
+
+msgid "Change layout"
+msgstr "Changer de disposition"
+
+msgid "{} · current: {}"
+msgstr "{} · actuelle : {}"
+
+msgid "Current"
+msgstr "Actuelle"
+
+msgid "What will change"
+msgstr "Ce qui va changer"
+
+msgid "{n} app keeps its zone"
+msgid_plural "{n} apps keep their zone"
+msgstr[0] "{n} application garde sa zone"
+msgstr[1] "{n} applications gardent leur zone"
+
+msgid "{} moves to zone {}"
+msgstr "{} va en zone {}"
+
+msgid "{} has no zone any more: it will be kept aside"
+msgstr "{} n’a plus de zone : elle sera mise de côté"
+
+msgid "Zone {} will be empty"
+msgstr "La zone {} sera vide"
+
+msgid "Zones {} will be empty"
+msgstr "Les zones {} seront vides"
+
+msgid "Choose another layout: the map shows a preview."
+msgstr "Choisissez une autre disposition : la carte en montre un aperçu."
+
+msgid "Confirm"
+msgstr "Confirmer"
