@@ -76,11 +76,13 @@ The settings window runs in its own process and uses no memory once closed.
 ## Presets
 
 A preset puts several apps in their zones in one go. In the Presets tab, the map shows your
-monitors as Windows arranges them:
+monitors as Windows arranges them, and the panel beside it shows what you select:
 
-- turn on the monitors the preset arranges. The others keep their windows where they are;
-- give each monitor a grid. The arrows under it go through its snap bar layouts first, then every
-  other layout; the grid itself opens the full list, grouped and searchable;
+- click a monitor's name above it: the panel turns it on or off for the preset. Monitors the
+  preset does not use keep their windows where they are;
+- "Change layout…" gives the monitor another grid. The map shows it first, with what will change;
+  nothing changes until you confirm. Each app keeps its zone when the new grid has it; the others
+  fill its empty zones, and any left over are kept aside, not deleted;
 - click a zone, then pick its app: an app with an open window, a program of your other presets,
   or any program with "Browse for a program…". A zone holds one window. Two zones can hold the
   same app: each takes another of its windows;
@@ -88,8 +90,8 @@ monitors as Windows arranges them:
 - tick "Start it if it isn't open" to start the app when it is closed. Otherwise a closed app is
   skipped.
 
-Trying a grid with fewer zones keeps the apps of the missing zones aside: they come back with a
-grid that has those zones, and are not placed in the meantime.
+Click the preset's name to rename it: Enter or a click elsewhere saves the name, Escape keeps the
+old one. Above the map, Activate says what it will do before you click it.
 
 "Capture my windows" makes a preset from where your windows are: on each monitor, the layout
 whose zones hold the most windows, and the app of each of those zones.

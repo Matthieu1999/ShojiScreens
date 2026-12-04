@@ -4,7 +4,7 @@
 slint::include_modules!();
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
@@ -473,16 +473,19 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_preset_name(ui, s);
     });
     on!(on_rename_preset, |ui, s, name| {
-        let (Some(i), false) = (s.preset, name.trim().is_empty()) else {
+        let Some(i) = s.preset.filter(|&i| i < s.settings.presets.len()) else {
             return;
         };
-        let name = s.settings.free_preset_name(&name, Some(i));
-        if let Some(p) = s.settings.presets.get_mut(i) {
-            p.name = name;
+        let name = name.trim();
+        if name.is_empty() {
+            ui.set_name_flash(NAME_KEPT);
+        } else if name != s.settings.presets[i].name {
+            s.settings.presets[i].name = s.settings.free_preset_name(name, Some(i));
+            save(ui, s);
+            ui.set_name_flash(NAME_SAVED);
+            show_presets(ui, s);
+            show_preset_name(ui, s);
         }
-        save(ui, s);
-        // Not the name field itself: the caret stays where the user is typing.
-        show_presets(ui, s);
     });
     {
         let (weak, state) = (ui.as_weak(), state.clone());
@@ -520,51 +523,55 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         if let Some(m) = s.preset_monitor_mut(&id) {
             m.used = on;
         }
-        if !on {
-            if s.presets.zone.as_ref().is_some_and(|(z, _)| *z == id) {
-                s.presets.zone = None;
-                show_zone(ui, s);
-            }
-            if s.presets.picker.as_ref() == Some(&id) {
-                s.presets.picker = None;
-            }
+        if !on && s.presets.zone.as_ref().is_some_and(|(z, _)| *z == id) {
+            s.presets.zone = None;
         }
         save(ui, s);
         show_presets(ui, s);
     });
-    on!(on_cycle_grid, |ui, s, i, step| {
-        let Some(id) = s.presets.monitors.get(i as usize).cloned() else {
+    on!(on_open_monitor, |ui, s, i| {
+        s.presets.reset();
+        s.presets.monitor = s.presets.monitors.get(i as usize).cloned();
+        show_preset(ui, s);
+        show_zone(ui, s);
+    });
+    on!(on_close_panel, |ui, s| {
+        s.presets.reset();
+        show_preset(ui, s);
+        show_zone(ui, s);
+    });
+    on!(on_start_change, |ui, s| {
+        let Some(id) = s.presets.monitor.clone() else {
             return;
         };
-        let order = grid_order(&s.settings, &id);
-        let current = s.preset_monitor_mut(&id).map(|m| m.layout.clone());
-        let at = order
-            .iter()
-            .position(|l| Some(l) == current.as_ref())
-            .unwrap_or(0) as i32;
-        let next = order[(at + step).rem_euclid(order.len() as i32) as usize].clone();
-        set_grid(ui, s, &id, next);
-    });
-    on!(on_toggle_grid_picker, |ui, s, i| {
-        let id = s.presets.monitors.get(i as usize).cloned();
-        s.presets.picker = if s.presets.picker == id { None } else { id };
-        s.presets.grid_query.clear();
-        ui.set_grid_query(SharedString::new());
+        let current = s
+            .current_preset()
+            .and_then(|p| p.monitors.get(&id))
+            .map_or_else(|| s.settings.first_layout(&id), |m| m.layout.clone());
+        s.presets.change = Some((id, current));
         show_preset(ui, s);
     });
-    on!(on_close_grid_picker, |ui, s| {
-        s.presets.picker = None;
+    on!(on_preview_grid, |ui, s, layout| {
+        if let Some((_, tried)) = &mut s.presets.change {
+            *tried = layout.to_string();
+        }
         show_preset(ui, s);
     });
-    on!(on_search_grids, |ui, s, query| {
-        s.presets.grid_query = query.to_string();
-        show_picker(ui, s);
-    });
-    on!(on_pick_grid, |ui, s, layout| {
-        let Some(id) = s.presets.picker.take() else {
+    on!(on_confirm_change, |ui, s| {
+        let Some((id, layout)) = s.presets.change.take() else {
             return;
         };
-        set_grid(ui, s, &id, layout.to_string());
+        let count = s.settings.layout(&layout).map_or(0, |l| l.zone_count());
+        if let Some(m) = s.preset_monitor_mut(&id) {
+            m.zones = plan(&m.zones, count).zones;
+            m.layout = layout;
+        }
+        save(ui, s);
+        show_presets(ui, s);
+    });
+    on!(on_cancel_change, |ui, s| {
+        s.presets.change = None;
+        show_preset(ui, s);
     });
     on!(on_pick_zone, |ui, s, i, zone| {
         if let Some(id) = s.presets.monitors.get(i as usize).cloned() {
@@ -576,11 +583,6 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         if let Some((id, zone, false)) = s.presets.assigned.get(i as usize).cloned() {
             open_zone(ui, s, id, zone);
         }
-    });
-    on!(on_close_zone, |ui, s| {
-        s.presets.zone = None;
-        show_preset(ui, s);
-        show_zone(ui, s);
     });
     on!(on_search_apps, |ui, s, query| {
         s.presets.app_query = query.to_string();
@@ -666,6 +668,10 @@ const NOTICE_COPIED: i32 = 4;
 const NOTICE_CAPTURED: i32 = 5;
 const NOTICE_NOTHING_CAPTURED: i32 = 6;
 
+// What a rename did, shown by the preset's name: see `name-flash` in settings.slint.
+const NAME_SAVED: i32 = 1;
+const NAME_KEPT: i32 = 2;
+
 /// Shows a notice for a few seconds; "activating" stays until the result replaces it.
 fn notify(ui: &SettingsWindow, kind: i32, text: String) {
     ui.set_notice(kind);
@@ -727,28 +733,56 @@ fn add_preset(ui: &SettingsWindow, s: &mut State, preset: Preset) {
     show_preset_name(ui, s);
 }
 
-/// Gives a monitor of the current preset another layout. Apps in zones it lacks are kept aside.
-fn set_grid(ui: &SettingsWindow, s: &mut State, id: &str, layout: String) {
-    let zones = s.settings.layout(&layout).map_or(0, |l| l.zone_count());
-    if let Some(m) = s.preset_monitor_mut(id) {
-        m.layout = layout;
+/// The apps of a monitor once it has a grid of `count` zones. Each app keeps its zone when the
+/// grid has it; the others (those kept aside already included) fill the empty zones in turn, and
+/// any left over are kept aside, numbered after the grid's zones.
+fn plan(zones: &BTreeMap<usize, Slot>, count: usize) -> Plan {
+    let mut out: BTreeMap<usize, Slot> = zones
+        .range(1..=count)
+        .map(|(&z, slot)| (z, slot.clone()))
+        .collect();
+    let kept = out.len();
+    let mut moved = Vec::new();
+    let mut aside = Vec::new();
+    let mut free = (1..=count).filter(|z| !zones.contains_key(z));
+    for slot in zones.range(count + 1..).map(|(_, slot)| slot) {
+        match free.next() {
+            Some(z) => {
+                moved.push((slot.clone(), z));
+                out.insert(z, slot.clone());
+            }
+            None => {
+                aside.push(slot.clone());
+                out.insert(count + aside.len(), slot.clone());
+            }
+        }
     }
-    if s.presets
-        .zone
-        .as_ref()
-        .is_some_and(|(z, n)| z == id && *n > zones)
-    {
-        s.presets.zone = None;
-        show_zone(ui, s);
+    let empty = (1..=count).filter(|z| !out.contains_key(z)).collect();
+    Plan {
+        zones: out,
+        kept,
+        moved,
+        aside,
+        empty,
     }
-    save(ui, s);
-    show_presets(ui, s);
+}
+
+/// What `plan` does to a monitor's apps.
+struct Plan {
+    zones: BTreeMap<usize, Slot>,
+    /// How many apps keep their zone.
+    kept: usize,
+    /// Apps that get an empty zone, with its number.
+    moved: Vec<(Slot, usize)>,
+    aside: Vec<Slot>,
+    /// Zones left without an app.
+    empty: Vec<usize>,
 }
 
 fn open_zone(ui: &SettingsWindow, s: &mut State, id: String, zone: usize) {
-    s.presets.zone = Some((id, zone));
-    s.presets.picker = None;
-    s.presets.app_query.clear();
+    s.presets.reset();
+    s.presets.zone = Some((id.clone(), zone));
+    s.presets.monitor = Some(id);
     s.presets.windows = apps::windows();
     show_preset(ui, s);
     show_zone(ui, s);
@@ -772,22 +806,6 @@ fn assign(ui: &SettingsWindow, s: &mut State, app: &App, launch_if_closed: bool)
     }
     save(ui, s);
     show_presets(ui, s);
-}
-
-/// The layouts in the order the arrows go through them: the monitor's snap bar layouts, then
-/// the others.
-fn grid_order(settings: &Settings, monitor: &str) -> Vec<String> {
-    let mut order: Vec<String> = settings
-        .favorites(monitor)
-        .into_iter()
-        .map(|l| l.id)
-        .collect();
-    for l in settings.all_layouts() {
-        if !order.contains(&l.id) {
-            order.push(l.id);
-        }
-    }
-    order
 }
 
 /// The group of a built-in layout in the grid list: 1 columns, 2 rows, 3 grids, 4 other.
@@ -828,12 +846,13 @@ struct PresetsTab {
     monitors: Vec<String>,
     /// The rows of `assigned-apps`: monitor id, zone, and whether it is kept aside.
     assigned: Vec<(String, usize, bool)>,
+    /// The monitor shown in the panel, also while one of its zones or a new grid for it is.
+    monitor: Option<String>,
+    /// A new grid being tried for a monitor: the monitor id and the layout id.
+    change: Option<(String, String)>,
     /// The zone being given an app: a monitor id and a zone number.
     zone: Option<(String, usize)>,
-    /// The monitor whose grid list is open.
-    picker: Option<String>,
     app_query: String,
-    grid_query: String,
     /// Open windows when the zone was opened, the most recently used first.
     windows: Vec<AppWindow>,
     /// The rows of `open-apps` and `other-apps`.
@@ -848,10 +867,10 @@ struct PresetsTab {
 impl PresetsTab {
     /// Back to the preset's overview, as when it is selected.
     fn reset(&mut self) {
+        self.monitor = None;
+        self.change = None;
         self.zone = None;
-        self.picker = None;
         self.app_query.clear();
-        self.grid_query.clear();
     }
 
     fn look(&mut self, launch: &str, exe: &str) -> (String, Image) {
@@ -1046,7 +1065,7 @@ fn show_preset_name(ui: &SettingsWindow, s: &State) {
     );
 }
 
-/// The map, the monitor cards, the apps of the preset and the grid list.
+/// The map, the panel on the right and what activating the preset does.
 fn show_preset(ui: &SettingsWindow, s: &mut State) {
     let Some(preset) = s.current_preset().cloned() else {
         return;
@@ -1060,7 +1079,7 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
     let (places, _) = arrangement(&s.monitors);
     let mut views = Vec::new();
     let mut assigned = Vec::new();
-    s.presets.assigned.clear();
+    let mut starts = Vec::new();
     for id in &ids {
         let connected = s.monitors.iter().position(|m| &m.id == id);
         let pm = preset.monitors.get(id);
@@ -1070,6 +1089,22 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
             .or_else(|| s.settings.layout(&s.settings.first_layout(id)))
             .unwrap_or_else(|| layout::builtins().remove(0));
         let count = layout.zone_count();
+        let slots = pm.map(|m| m.zones.clone()).unwrap_or_default();
+        // A grid being tried shows on the map with the apps it would get, until it is confirmed.
+        let tried = s
+            .presets
+            .change
+            .as_ref()
+            .filter(|(m, _)| m == id)
+            .and_then(|(_, l)| s.settings.layout(l));
+        let previewing = tried.is_some();
+        let (shown, shown_slots) = match tried {
+            Some(l) => {
+                let zones = plan(&slots, l.zone_count()).zones;
+                (l, zones)
+            }
+            None => (layout, slots.clone()),
+        };
         let name = match connected {
             Some(i) => s.monitors[i].name.clone(),
             None => pm
@@ -1084,10 +1119,10 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
 
         let mut zones = Vec::new();
         if used && connected.is_some() {
-            for (i, f) in layout.fractions().0.iter().enumerate() {
+            for (i, f) in shown.fractions().0.iter().enumerate() {
                 let n = i + 1;
-                let (app, icon) = pm
-                    .and_then(|m| m.zones.get(&n))
+                let (app, icon) = shown_slots
+                    .get(&n)
                     .map(|slot| s.presets.look_slot(slot))
                     .unwrap_or_default();
                 zones.push(PresetZone {
@@ -1098,34 +1133,30 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
                     number: n as i32,
                     app: app.into(),
                     icon,
-                    selected: s.presets.zone == Some((id.clone(), n)),
+                    selected: !previewing && s.presets.zone == Some((id.clone(), n)),
                 });
             }
         }
         let mut aside = Vec::new();
-        for (&zone, slot) in pm
-            .filter(|m| m.used)
-            .map(|m| &m.zones)
-            .into_iter()
-            .flatten()
-        {
+        for (&zone, slot) in slots.iter().filter(|_| used) {
             let (app, icon) = s.presets.look_slot(slot);
             let off = !(1..=count).contains(&zone);
             if off {
                 aside.push(app.clone());
+            } else if slot.launch_if_closed {
+                starts.push(app.clone());
             }
-            assigned.push(AssignedApp {
+            let row = AssignedApp {
                 name: app.into(),
                 icon,
                 monitor: name.clone().into(),
                 zone: zone as i32,
                 aside: off,
                 launch: slot.launch_if_closed,
-            });
-            s.presets.assigned.push((id.clone(), zone, off));
+            };
+            assigned.push((row, (id.clone(), zone, off)));
         }
 
-        let order = grid_order(&s.settings, id);
         let (x, y, w, h) = connected.map_or((0.0, 0.0, 0.0, 0.0), |i| places[i]);
         views.push(PresetMonitorView {
             title: title.into(),
@@ -1136,6 +1167,7 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
                 })
                 .unwrap_or_default()
                 .into(),
+            primary: connected.is_some_and(|i| s.monitors[i].primary),
             connected: connected.is_some(),
             x,
             y,
@@ -1143,63 +1175,120 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
             h,
             ratio: thumb_ratio(connected.map_or(16.0 / 9.0, |i| ratio(&s.monitors[i]))),
             used,
-            layout_name: layout.name.clone().into(),
-            favorite: s.settings.favorites(id).iter().any(|f| f.id == layout.id),
-            position: order
-                .iter()
-                .position(|l| *l == layout.id)
-                .map_or(0, |p| p + 1) as i32,
-            total: order.len() as i32,
+            layout_name: shown.name.clone().into(),
+            placed: zones.iter().filter(|z| !z.app.is_empty()).count() as i32,
             zones: model(zones),
-            thumb: item(&layout, false).zones,
             aside: aside.join(", ").into(),
-            picker_open: s.presets.picker.as_ref() == Some(id),
+            previewing,
         });
     }
+    // The apps kept aside last: they have no zone to open.
+    assigned.sort_by_key(|(row, _)| row.aside);
+    let (rows, keys): (Vec<AssignedApp>, Vec<_>) = assigned.into_iter().unzip();
+    s.presets.assigned = keys;
+
+    // The panel shows the preset, or a monitor, a grid tried for it or one of its zones.
+    let panel_monitor = s
+        .presets
+        .monitor
+        .as_ref()
+        .and_then(|id| ids.iter().position(|m| m == id));
+    if panel_monitor.is_none() {
+        s.presets.reset();
+    }
+    let panel = if s.presets.zone.is_some() {
+        3
+    } else if s.presets.change.is_some() {
+        2
+    } else if s.presets.monitor.is_some() {
+        1
+    } else {
+        0
+    };
+    ui.set_preset_panel(panel);
+    ui.set_panel_monitor(panel_monitor.unwrap_or(0) as i32);
+    ui.set_panel_used(panel_monitor.is_some_and(|i| views[i].used));
     ui.set_preset_used(views.iter().filter(|v| v.used).count() as i32);
     ui.set_preset_apps(s.settings.placed_apps(&preset) as i32);
+    ui.set_preset_start_count(starts.len() as i32);
+    ui.set_preset_starts(starts.join(", ").into());
     ui.set_preset_monitors(model(views));
-    ui.set_assigned_apps(model(assigned));
+    ui.set_assigned_apps(model(rows));
     s.presets.monitors = ids;
-    show_picker(ui, s);
+    show_change(ui, s);
 }
 
-/// The list of every grid for one monitor, grouped, matching the search.
-fn show_picker(ui: &SettingsWindow, s: &State) {
-    let Some(id) = s.presets.picker.clone() else {
-        ui.set_picker_open(false);
+/// The grids offered for a monitor, the one tried chosen, and what changing to it would do.
+fn show_change(ui: &SettingsWindow, s: &mut State) {
+    let Some((id, tried)) = s.presets.change.clone() else {
         return;
     };
     let monitor = s.monitors.iter().find(|m| m.id == id);
-    let query = s.presets.grid_query.trim().to_lowercase();
-    let shown = |l: &Layout| query.is_empty() || l.name.to_lowercase().contains(&query);
+    ui.set_picker_ratio(thumb_ratio(monitor.map_or(16.0 / 9.0, ratio)));
+    let slots = s
+        .current_preset()
+        .and_then(|p| p.monitors.get(&id))
+        .map(|m| m.zones.clone())
+        .unwrap_or_default();
     let current = s
         .current_preset()
         .and_then(|p| p.monitors.get(&id))
-        .map(|m| m.layout.clone())
-        .unwrap_or_default();
-    let chosen = |l: &Layout| l.id == current;
-    let favorites: Vec<LayoutItem> = s
-        .settings
-        .favorites(&id)
-        .iter()
-        .filter(|l| shown(l))
-        .map(|l| LayoutItem {
-            chosen: chosen(l),
-            ..item(l, false)
-        })
-        .collect();
-    let mut groups = vec![(0, favorites)];
-    groups.extend(layout_groups(&s.settings, shown, chosen));
-    ui.set_picker_monitor(
-        monitor
-            .map(|m| format!("{} · {}", m.number, m.name))
+        .map_or_else(|| s.settings.first_layout(&id), |m| m.layout.clone());
+    ui.set_grid_groups(group_model(layout_groups(
+        &s.settings,
+        |_| true,
+        |l| l.id == tried,
+    )));
+    ui.set_change_current_name(
+        s.settings
+            .layout(&current)
+            .map(|l| l.name)
             .unwrap_or_default()
             .into(),
     );
-    ui.set_picker_ratio(thumb_ratio(monitor.map_or(16.0 / 9.0, ratio)));
-    ui.set_grid_groups(group_model(groups));
-    ui.set_picker_open(true);
+    let mut notes = Vec::new();
+    if tried == current {
+        notes.push(ChangeNote {
+            kind: 4,
+            ..Default::default()
+        });
+    } else {
+        let count = s.settings.layout(&tried).map_or(0, |l| l.zone_count());
+        let plan = plan(&slots, count);
+        if plan.kept > 0 {
+            notes.push(ChangeNote {
+                kind: 0,
+                count: plan.kept as i32,
+                ..Default::default()
+            });
+        }
+        for (slot, zone) in &plan.moved {
+            notes.push(ChangeNote {
+                kind: 1,
+                app: s.presets.look_slot(slot).0.into(),
+                zone: *zone as i32,
+                ..Default::default()
+            });
+        }
+        for slot in &plan.aside {
+            notes.push(ChangeNote {
+                kind: 2,
+                app: s.presets.look_slot(slot).0.into(),
+                ..Default::default()
+            });
+        }
+        if !plan.empty.is_empty() {
+            let zones: Vec<String> = plan.empty.iter().map(|z| z.to_string()).collect();
+            notes.push(ChangeNote {
+                kind: 3,
+                count: zones.len() as i32,
+                zones: zones.join(", ").into(),
+                ..Default::default()
+            });
+        }
+    }
+    ui.set_change_current(current.into());
+    ui.set_change_notes(model(notes));
 }
 
 /// Every layout that `shown` keeps, by group: 1 columns, 2 rows, 3 grids, 4 other built-ins,
@@ -1256,25 +1345,22 @@ fn move_item<T>(list: &mut Vec<T>, from: i32, to: i32) {
     }
 }
 
-/// The panel of the zone being edited; the preset's apps when there is none.
+/// The panel of the zone being given an app.
 fn show_zone(ui: &SettingsWindow, s: &mut State) {
-    let zone = s.presets.zone.clone();
-    ui.set_zone_open(zone.is_some());
-    let Some((id, n)) = zone else {
+    let Some((id, n)) = s.presets.zone.clone() else {
         return;
     };
     let slot = s
         .current_preset()
         .and_then(|p| p.monitors.get(&id)?.zones.get(&n))
         .cloned();
-    let monitor = s
-        .monitors
-        .iter()
-        .find(|m| m.id == id)
-        .map(|m| m.name.clone())
+    let (app, icon) = slot
+        .as_ref()
+        .map(|slot| s.presets.look_slot(slot))
         .unwrap_or_default();
     ui.set_zone_number(n as i32);
-    ui.set_zone_monitor(monitor.into());
+    ui.set_zone_app(app.into());
+    ui.set_zone_icon(icon);
     ui.set_zone_filled(slot.is_some());
     ui.set_zone_filter(
         slot.as_ref()
@@ -1546,14 +1632,37 @@ mod tests {
     }
 
     #[test]
-    fn the_arrows_go_through_the_snap_bar_layouts_first() {
-        let s = Settings {
-            favorites: vec!["rows-2".into(), "columns-3".into()],
+    fn another_grid_keeps_zones_fills_empty_ones_then_keeps_the_rest_aside() {
+        let app = |name: &str| Slot {
+            app: format!("{name}.exe"),
             ..Default::default()
         };
-        let order = grid_order(&s, "any monitor");
-        assert_eq!(order[..2], ["rows-2", "columns-3"]);
-        assert_eq!(order.len(), layout::builtins().len(), "each layout once");
+        let apps = |zones: &BTreeMap<usize, Slot>| -> Vec<(usize, String)> {
+            zones.iter().map(|(&z, s)| (z, s.app.clone())).collect()
+        };
+        // Zones 1, 3 and 4 hold an app; zone 5 holds one kept aside by a smaller grid.
+        let zones: BTreeMap<usize, Slot> =
+            [(1, app("a")), (3, app("c")), (4, app("d")), (5, app("e"))].into();
+
+        let p = plan(&zones, 3);
+        assert_eq!(p.kept, 2);
+        assert_eq!(p.moved.len(), 1, "d gets the empty zone 2");
+        assert_eq!(p.moved[0].1, 2);
+        assert_eq!(p.aside.len(), 1, "e has no zone left");
+        assert!(p.empty.is_empty());
+        assert_eq!(
+            apps(&p.zones),
+            [(1, "a.exe"), (2, "d.exe"), (3, "c.exe"), (4, "e.exe")].map(|(z, a)| (z, a.into()))
+        );
+
+        let p = plan(&zones, 6);
+        assert_eq!(p.kept, 4, "every app keeps its zone");
+        assert_eq!(p.empty, [2, 6]);
+
+        let p = plan(&zones, 1);
+        assert_eq!(p.kept, 1);
+        assert_eq!(p.aside.len(), 3);
+        assert_eq!(p.zones.len(), 4, "nothing is lost");
     }
 
     #[test]
