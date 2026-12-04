@@ -1917,8 +1917,10 @@ export component SettingsWindow inherits Window {
                                 background: Palette.alternate-background;
                                 if root.preset-panel != 2: panel-scroll := ScrollView {
                                     VerticalLayout {
+                                        // No min-height: it would replace the content's own,
+                                        // and the panel could not scroll. The ScrollView makes
+                                        // its content at least as tall as itself anyway.
                                         width: panel-scroll.visible-width;
-                                        min-height: panel-scroll.visible-height;
                                         padding: 16px;
                                         if root.preset-panel == 0: VerticalLayout {
                                             spacing: 8px;
@@ -2227,6 +2229,7 @@ export component SettingsWindow inherits Window {
                                                     text: @tr("Only windows whose title contains");
                                                     font-size: 12px;
                                                     color: Palette.alternate-foreground;
+                                                    wrap: word-wrap;
                                                 }
                                                 LineEdit {
                                                     text <=> root.zone-filter;
@@ -2234,10 +2237,30 @@ export component SettingsWindow inherits Window {
                                                     accessible-label: @tr("Only windows whose title contains");
                                                     edited(text) => { root.set-zone-filter(text); }
                                                 }
-                                                CheckBox {
-                                                    text: @tr("Start it if it isn't open");
-                                                    checked <=> root.zone-launch;
-                                                    toggled => { root.set-zone-launch(self.checked); }
+                                                // The CheckBox's own text cannot wrap: in a narrow
+                                                // panel it pushed the whole panel off its right edge.
+                                                HorizontalLayout {
+                                                    spacing: 4px;
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        CheckBox {
+                                                            checked <=> root.zone-launch;
+                                                            accessible-label: @tr("Start it if it isn't open");
+                                                            toggled => { root.set-zone-launch(self.checked); }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: @tr("Start it if it isn't open");
+                                                        wrap: word-wrap;
+                                                        horizontal-stretch: 1;
+                                                        vertical-alignment: center;
+                                                        TouchArea {
+                                                            clicked => {
+                                                                root.zone-launch = !root.zone-launch;
+                                                                root.set-zone-launch(root.zone-launch);
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                                 HorizontalLayout {
                                                     alignment: start;
