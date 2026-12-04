@@ -33,12 +33,6 @@ msgstr "Ces dispositions s’affichent seulement dans la barre de cet écran, da
 msgid "These layouts show in the snap bar of every monitor without its own layouts, in this order."
 msgstr "Ces dispositions s’affichent dans la barre de chaque écran qui n’a pas ses propres dispositions, dans cet ordre."
 
-msgid "Move up"
-msgstr "Monter"
-
-msgid "Move down"
-msgstr "Descendre"
-
 msgid "Remove"
 msgstr "Retirer"
 

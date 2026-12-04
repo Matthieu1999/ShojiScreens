@@ -320,13 +320,11 @@ component MoreButton inherits FocusScope {
     }
 }
 
-// A layout of the snap bar, in its list. Drag it to move it; its menu (right-click or ⋯) moves
-// or removes it, also from the keyboard.
+// A layout of the snap bar, in its list. Drag it to move it; its menu (right-click or ⋯)
+// removes it. From the keyboard, its ⋯ button also moves it.
 component FavoriteRow inherits Rectangle {
     in property <LayoutItem> layout;
     in property <float> ratio;
-    in property <bool> first;
-    in property <bool> last;
     // Where it will land while it is dragged, and the copy that follows the cursor.
     in property <bool> placeholder;
     in property <bool> lifted;
@@ -353,16 +351,6 @@ component FavoriteRow inherits Rectangle {
     accessible-label: root.layout.name;
     menu-area := ContextMenuArea {
         Menu {
-            MenuItem {
-                title: @tr("Move up");
-                enabled: !root.first;
-                activated => { root.move(-1); }
-            }
-            MenuItem {
-                title: @tr("Move down");
-                enabled: !root.last;
-                activated => { root.move(1); }
-            }
             MenuItem {
                 title: @tr("Remove");
                 activated => { root.remove(); }
@@ -962,8 +950,6 @@ export component SettingsWindow inherits Window {
                                         height: favorites-list.row-height;
                                         layout: f;
                                         ratio: root.thumb-ratio;
-                                        first: i == 0;
-                                        last: i == root.favorites.length - 1;
                                         placeholder: i == favorites-list.from;
                                         drag(offset) => {
                                             favorites-list.from = i;
