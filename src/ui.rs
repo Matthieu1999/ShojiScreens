@@ -4,7 +4,7 @@
 slint::include_modules!();
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
@@ -427,30 +427,142 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_preset_name(ui, s);
     });
     on!(on_new_preset, |ui, s| {
-        let mut preset = Preset::named(s.settings.free_preset_name(tr("New preset"), None));
-        // The main monitor is used from the start, with its first snap bar layout.
-        if let Some(m) = s.monitors.iter().find(|m| m.primary) {
+        // Every monitor is used, with its first snap bar layout, and the main one is shown.
+        let monitors = s
+            .monitors
+            .iter()
+            .map(|m| (m.id.clone(), true, s.settings.first_layout(&m.id)))
+            .collect();
+        let focus = s.monitors.iter().position(|m| m.primary).unwrap_or(0);
+        s.presets.new = Some(NewPreset { monitors, focus });
+        let name = s.settings.free_preset_name(tr("New preset"), None);
+        ui.set_new_preset_name(name.into());
+        ui.set_new_preset_open(true);
+        show_new_preset(ui, s);
+    });
+    on!(on_toggle_new_monitor, |ui, s, i| {
+        if let Some(m) = s
+            .presets
+            .new
+            .as_mut()
+            .and_then(|n| n.monitors.get_mut(i as usize))
+        {
+            m.1 = !m.1;
+        }
+        show_new_preset(ui, s);
+    });
+    on!(on_focus_new_monitor, |ui, s, i| {
+        // A click on a monitor the preset does not use uses it.
+        if let Some(n) = s.presets.new.as_mut()
+            && let Some(m) = n.monitors.get_mut(i as usize)
+        {
+            m.1 = true;
+            n.focus = i as usize;
+        }
+        show_new_preset(ui, s);
+    });
+    on!(on_pick_new_grid, |ui, s, layout| {
+        if let Some(n) = s.presets.new.as_mut()
+            && let Some(m) = n.monitors.get_mut(n.focus)
+            && m.1
+        {
+            m.2 = layout.to_string();
+        }
+        show_new_preset(ui, s);
+    });
+    on!(on_create_preset, |ui, s, name| {
+        let Some(new) = s.presets.new.take() else {
+            return;
+        };
+        let Some(first) = new.monitors.iter().find(|m| m.1).map(|m| m.0.clone()) else {
+            s.presets.new = Some(new);
+            return;
+        };
+        let name = match name.trim() {
+            "" => tr("New preset"),
+            name => name,
+        };
+        let mut preset = Preset::named(s.settings.free_preset_name(name, None));
+        for (id, used, layout) in new.monitors {
             let monitor = PresetMonitor {
-                name: m.name.clone(),
-                used: true,
-                layout: s.settings.first_layout(&m.id),
+                name: s
+                    .monitors
+                    .iter()
+                    .find(|m| m.id == id)
+                    .map(|m| m.name.clone())
+                    .unwrap_or_default(),
+                used,
+                layout,
                 ..Default::default()
             };
-            preset.monitors.insert(m.id.clone(), monitor);
+            preset.monitors.insert(id, monitor);
         }
+        ui.set_new_preset_open(false);
         add_preset(ui, s, preset);
+        // On the panel of its first monitor, ready for an app per zone.
+        s.presets.monitor = Some(first);
+        show_preset(ui, s);
+        ui.set_name_flash(NAME_CREATED);
+    });
+    on!(on_cancel_new_preset, |ui, s| {
+        s.presets.new = None;
+        ui.set_new_preset_open(false);
+        ui.set_name_flash(NAME_CANCELLED);
     });
     on!(on_capture_preset, |ui, s| {
-        let monitors = presets::capture(&s.settings);
-        let windows: usize = monitors.values().map(|m| m.zones.len()).sum();
-        if windows == 0 {
-            notify(ui, NOTICE_NOTHING_CAPTURED, String::new());
+        s.presets.capture = Some(CaptureDraft::new(presets::capture(&s.settings)));
+        let name = s.settings.free_preset_name(tr("My setup"), None);
+        ui.set_capture_name(name.into());
+        ui.set_recaptured(-1);
+        ui.set_capture_open(true);
+        show_capture(ui, s);
+    });
+    on!(on_recapture, |ui, s| {
+        let found = presets::capture(&s.settings);
+        let windows: usize = found.monitors.values().map(|m| m.zones.len()).sum();
+        s.presets.capture = Some(CaptureDraft::new(found));
+        ui.set_recaptured(windows as i32);
+        show_capture(ui, s);
+    });
+    on!(on_toggle_capture_monitor, |ui, s, i| {
+        if let (Some(c), Some(m)) = (s.presets.capture.as_mut(), s.monitors.get(i as usize))
+            && !c.off.remove(&m.id)
+        {
+            c.off.insert(m.id.clone());
+        }
+        show_capture(ui, s);
+    });
+    on!(on_toggle_capture_zone, |ui, s, i, zone| {
+        if let (Some(c), Some(m)) = (s.presets.capture.as_mut(), s.monitors.get(i as usize)) {
+            let key = (m.id.clone(), zone as usize);
+            if !c.dropped.remove(&key) {
+                c.dropped.insert(key);
+            }
+        }
+        show_capture(ui, s);
+    });
+    on!(on_create_capture, |ui, s, name| {
+        let Some(monitors) = s.presets.capture.as_ref().map(CaptureDraft::monitors) else {
+            return;
+        };
+        if !monitors.values().any(|m| m.used) {
             return;
         }
-        let mut preset = Preset::named(s.settings.free_preset_name(tr("My setup"), None));
+        let name = match name.trim() {
+            "" => tr("My setup"),
+            name => name,
+        };
+        let mut preset = Preset::named(s.settings.free_preset_name(name, None));
         preset.monitors = monitors;
+        s.presets.capture = None;
+        ui.set_capture_open(false);
         add_preset(ui, s, preset);
-        notify(ui, NOTICE_CAPTURED, windows.to_string());
+        ui.set_name_flash(NAME_CREATED);
+    });
+    on!(on_cancel_capture, |ui, s| {
+        s.presets.capture = None;
+        ui.set_capture_open(false);
+        ui.set_name_flash(NAME_CANCELLED);
     });
     on!(on_duplicate_preset, |ui, s| {
         let Some(mut copy) = s.current_preset().cloned() else {
@@ -665,12 +777,12 @@ const NOTICE_ACTIVATING: i32 = 1;
 const NOTICE_ACTIVATED: i32 = 2;
 const NOTICE_PROBLEMS: i32 = 3;
 const NOTICE_COPIED: i32 = 4;
-const NOTICE_CAPTURED: i32 = 5;
-const NOTICE_NOTHING_CAPTURED: i32 = 6;
 
-// What a rename did, shown by the preset's name: see `name-flash` in settings.slint.
+// What a rename or a dialog did, shown by the preset's name: see `name-flash` in settings.slint.
 const NAME_SAVED: i32 = 1;
 const NAME_KEPT: i32 = 2;
+const NAME_CREATED: i32 = 3;
+const NAME_CANCELLED: i32 = 4;
 
 /// Shows a notice for a few seconds; "activating" stays until the result replaces it.
 fn notify(ui: &SettingsWindow, kind: i32, text: String) {
@@ -862,6 +974,48 @@ struct PresetsTab {
     browsed: Vec<App>,
     /// Names and icons by what starts the app: reading them takes a few milliseconds.
     looks: HashMap<String, (String, Image)>,
+    /// The "New preset" dialog, while it is open.
+    new: Option<NewPreset>,
+    /// The "Capture my windows" dialog, while it is open.
+    capture: Option<CaptureDraft>,
+}
+
+/// What the "New preset" dialog will create: each connected monitor, with whether the preset
+/// uses it and its layout id, and the one whose layout the dialog shows.
+struct NewPreset {
+    monitors: Vec<(String, bool, String)>,
+    focus: usize,
+}
+
+/// What "Capture my windows" found, and what the user leaves out of the preset.
+struct CaptureDraft {
+    found: presets::Capture,
+    /// Monitors left aside, by id.
+    off: HashSet<String>,
+    /// Zones whose window is left aside: a monitor id and a zone number.
+    dropped: HashSet<(String, usize)>,
+}
+
+impl CaptureDraft {
+    fn new(found: presets::Capture) -> Self {
+        Self {
+            found,
+            off: HashSet::new(),
+            dropped: HashSet::new(),
+        }
+    }
+
+    /// The monitors of the preset to create: only the apps kept, and a monitor left aside, or
+    /// whose apps all are, unused.
+    fn monitors(&self) -> BTreeMap<String, PresetMonitor> {
+        let mut out = self.found.monitors.clone();
+        for (id, m) in &mut out {
+            m.zones
+                .retain(|&z, _| !self.off.contains(id) && !self.dropped.contains(&(id.clone(), z)));
+            m.used = !m.zones.is_empty();
+        }
+        out
+    }
 }
 
 impl PresetsTab {
@@ -1291,6 +1445,145 @@ fn show_change(ui: &SettingsWindow, s: &mut State) {
     ui.set_change_notes(model(notes));
 }
 
+/// The zones of a layout, numbered from 1, for the map of a dialog.
+fn draft_zones(layout: &Layout) -> Vec<DraftZone> {
+    layout
+        .fractions()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, f)| DraftZone {
+            x: f.x as f32,
+            y: f.y as f32,
+            w: f.w as f32,
+            h: f.h as f32,
+            number: i as i32 + 1,
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// A monitor drawn where it sits on the map of a dialog.
+fn draft_monitor(s: &State, id: &str) -> DraftMonitor {
+    let (places, _) = arrangement(&s.monitors);
+    let i = s.monitors.iter().position(|m| m.id == id);
+    let (x, y, w, h) = i.map_or((0.0, 0.0, 0.0, 0.0), |i| places[i]);
+    DraftMonitor {
+        title: i
+            .map(|i| format!("{} · {}", s.monitors[i].number, s.monitors[i].name))
+            .unwrap_or_default()
+            .into(),
+        x,
+        y,
+        w,
+        h,
+        ..Default::default()
+    }
+}
+
+/// The "New preset" dialog: the monitors and their grids, and the grids of the one shown.
+fn show_new_preset(ui: &SettingsWindow, s: &State) {
+    let Some(new) = &s.presets.new else {
+        return;
+    };
+    let views: Vec<DraftMonitor> = new
+        .monitors
+        .iter()
+        .map(|(id, used, layout)| {
+            let layout = s.settings.layout(layout);
+            DraftMonitor {
+                on: *used,
+                found: true,
+                layout_name: layout
+                    .as_ref()
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default()
+                    .into(),
+                zones: model(
+                    layout
+                        .filter(|_| *used)
+                        .map(|l| draft_zones(&l))
+                        .unwrap_or_default(),
+                ),
+                ..draft_monitor(s, id)
+            }
+        })
+        .collect();
+    let shown = new.monitors.get(new.focus);
+    let shape = shown
+        .and_then(|(id, ..)| s.monitors.iter().find(|m| &m.id == id))
+        .map_or(16.0 / 9.0, ratio);
+    ui.set_new_preset_grids(group_model(layout_groups(
+        &s.settings,
+        |_| true,
+        |l| shown.is_some_and(|(_, used, id)| *used && l.id == *id),
+    )));
+    ui.set_new_preset_ratio(thumb_ratio(shape));
+    ui.set_new_preset_focus(new.focus as i32);
+    ui.set_new_preset_used(new.monitors.iter().filter(|m| m.1).count() as i32);
+    ui.set_new_preset_monitors(model(views));
+}
+
+/// The "Capture my windows" dialog: what was found on each monitor, what the user leaves aside,
+/// and the windows in no zone.
+fn show_capture(ui: &SettingsWindow, s: &mut State) {
+    // Put back at the end: the names and icons below need the tab mutably.
+    let Some(c) = s.presets.capture.take() else {
+        return;
+    };
+    let mut views = Vec::new();
+    for m in &s.monitors {
+        let found = c.found.monitors.get(&m.id);
+        let layout = found.and_then(|f| s.settings.layout(&f.layout));
+        let on = found.is_some() && !c.off.contains(&m.id);
+        let mut zones = Vec::new();
+        if let (Some(f), Some(l), true) = (found, &layout, on) {
+            for mut z in draft_zones(l) {
+                if let Some(slot) = f.zones.get(&(z.number as usize)) {
+                    let (app, icon) = s.presets.look_slot(slot);
+                    z.app = app.into();
+                    z.icon = icon;
+                    z.kept = !c.dropped.contains(&(m.id.clone(), z.number as usize));
+                }
+                zones.push(z);
+            }
+        }
+        views.push(DraftMonitor {
+            on,
+            found: found.is_some(),
+            layout_name: layout.map(|l| l.name).unwrap_or_default().into(),
+            zones: model(zones),
+            windows: found.map_or(0, |f| f.zones.len()) as i32,
+            aside: c.dropped.iter().filter(|(id, _)| *id == m.id).count() as i32,
+            ..draft_monitor(s, &m.id)
+        });
+    }
+    let loose: Vec<LooseWindow> = c
+        .found
+        .elsewhere
+        .iter()
+        .map(|(w, why)| {
+            let (name, icon) = s.presets.look(&w.launch, &w.exe);
+            LooseWindow {
+                name: name.into(),
+                icon,
+                why: match why {
+                    presets::Elsewhere::OutsideZones => 0,
+                    presets::Elsewhere::Minimized => 1,
+                    presets::Elsewhere::Maximized => 2,
+                },
+            }
+        })
+        .collect();
+    let kept = c.monitors();
+    ui.set_capture_monitors(model(views));
+    ui.set_capture_windows(model(loose));
+    ui.set_capture_found(!c.found.monitors.is_empty());
+    ui.set_capture_kept(kept.values().map(|m| m.zones.len()).sum::<usize>() as i32);
+    ui.set_capture_kept_monitors(kept.values().filter(|m| m.used).count() as i32);
+    s.presets.capture = Some(c);
+}
+
 /// Every layout that `shown` keeps, by group: 1 columns, 2 rows, 3 grids, 4 other built-ins,
 /// 5 the user's. `chosen` marks the ones to highlight.
 fn layout_groups(
@@ -1663,6 +1956,55 @@ mod tests {
         assert_eq!(p.kept, 1);
         assert_eq!(p.aside.len(), 3);
         assert_eq!(p.zones.len(), 4, "nothing is lost");
+    }
+
+    #[test]
+    fn a_capture_creates_only_what_the_user_keeps() {
+        let monitor = |apps: &[(usize, &str)]| PresetMonitor {
+            used: true,
+            layout: "columns-3".into(),
+            zones: apps
+                .iter()
+                .map(|&(z, app)| {
+                    let slot = Slot {
+                        app: app.into(),
+                        ..Default::default()
+                    };
+                    (z, slot)
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut c = CaptureDraft::new(presets::Capture {
+            monitors: [
+                ("a".to_string(), monitor(&[(1, "x.exe"), (3, "y.exe")])),
+                ("b".to_string(), monitor(&[(2, "z.exe")])),
+            ]
+            .into(),
+            elsewhere: Vec::new(),
+        });
+        assert_eq!(
+            c.monitors(),
+            c.found.monitors,
+            "everything found, by default"
+        );
+
+        c.dropped.insert(("a".into(), 3));
+        c.off.insert("b".into());
+        let kept = c.monitors();
+        assert_eq!(kept["a"].zones.keys().collect::<Vec<_>>(), [&1]);
+        assert!(kept["a"].used);
+        assert!(
+            !kept["b"].used && kept["b"].zones.is_empty(),
+            "monitor left aside"
+        );
+        assert_eq!(kept["b"].layout, "columns-3");
+
+        c.dropped.insert(("a".into(), 1));
+        assert!(
+            c.monitors().values().all(|m| !m.used),
+            "nothing left to create"
+        );
     }
 
     #[test]

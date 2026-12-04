@@ -22,6 +22,14 @@ export struct AppChoice { name: string, detail: string, icon: image, selected: b
 export struct AssignedApp { name: string, icon: image, monitor: string, zone: int, aside: bool, launch: bool }
 // `kind`: 0 the monitor's snap bar layouts, 1 columns, 2 rows, 3 grids, 4 other built-ins, 5 the user's.
 export struct GridGroup { kind: int, grids: [LayoutItem] }
+// A zone on the map of the "New preset" and "Capture my windows" dialogs, with the app the
+// capture found in it (`app` empty for none): `kept` unless the user leaves it aside.
+export struct DraftZone { x: float, y: float, w: float, h: float, number: int, app: string, icon: image, kept: bool }
+// A monitor on the map of those dialogs. `on`: the preset to create uses it. `found`: the
+// capture found windows in its zones; `windows` counts them, `aside` those left aside.
+export struct DraftMonitor { title: string, x: float, y: float, w: float, h: float, on: bool, found: bool, layout-name: string, zones: [DraftZone], windows: int, aside: int }
+// A window the capture found in no zone. `why`: 0 outside the zones, 1 minimized, 2 maximized.
+export struct LooseWindow { name: string, icon: image, why: int }
 
 // A layout drawn small, as in the snap bar.
 component Thumb inherits Rectangle {
@@ -670,6 +678,7 @@ component LayoutRow inherits Rectangle {
 component LayoutGroups inherits VerticalLayout {
     in property <[GridGroup]> groups;
     in property <float> ratio: 16 / 9;
+    in property <bool> enabled: true;
     callback picked(string);
     spacing: 10px;
     alignment: start;
@@ -694,14 +703,19 @@ component LayoutGroups inherits VerticalLayout {
                 y: floor(i / cells.columns) * 96px;
                 width: 116px;
                 height: 88px;
+                opacity: root.enabled ? 1 : 0.5;
                 border-radius: 6px;
                 border-width: l.chosen ? 2px : 1px;
-                border-color: l.chosen ? Palette.accent-background : choice-touch.has-hover ? Palette.foreground : Palette.border;
+                border-color: l.chosen ? Palette.accent-background : choice-touch.has-hover && root.enabled ? Palette.foreground : Palette.border;
                 background: Palette.background;
                 accessible-role: button;
                 accessible-label: l.name;
                 accessible-item-selected: l.chosen;
-                accessible-action-default => { root.picked(l.id); }
+                accessible-action-default => {
+                    if (root.enabled) {
+                        root.picked(l.id);
+                    }
+                }
                 VerticalLayout {
                     padding: 6px;
                     spacing: 4px;
@@ -736,6 +750,7 @@ component LayoutGroups inherits VerticalLayout {
                     }
                 }
                 choice-touch := TouchArea {
+                    enabled: root.enabled;
                     mouse-cursor: pointer;
                     clicked => { root.picked(l.id); }
                 }
@@ -743,6 +758,211 @@ component LayoutGroups inherits VerticalLayout {
         }
     }
     if root.groups.length == 0: Hint { text: @tr("No grid matches."); }
+}
+
+// The monitors of the "New preset" dialog or, with `capture`, of "Capture my windows", where
+// they are, each with its name above it. In "New preset" that name is a check box, and a click
+// on a monitor shows its grids; in "Capture my windows" a click on a zone leaves its app aside.
+component DraftMap inherits Rectangle {
+    in property <[DraftMonitor]> monitors;
+    in property <float> arrangement-ratio: 16 / 9;
+    in property <bool> capture;
+    // The monitor whose grids "New preset" shows.
+    in property <int> shown: -1;
+    callback toggle-monitor(int);
+    callback focus-monitor(int);
+    callback toggle-zone(int, int);
+    property <length> chip-room: 30px;
+    background: Palette.alternate-background;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: Palette.border;
+    map := Rectangle {
+        width: max(0px, min(parent.width - 24px, (parent.height - 24px - root.chip-room) * root.arrangement-ratio));
+        height: self.width / root.arrangement-ratio + root.chip-room;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        for m[mi] in root.monitors: frame := Rectangle {
+            // The monitor keeps its shape within its room, under its name.
+            property <float> shape: m.h > 0 ? m.w / m.h * root.arrangement-ratio : 1;
+            property <length> room-width: m.w * map.width - 8px;
+            property <length> room-height: m.h * map.height - root.chip-room - 4px;
+            property <bool> focused: !root.capture && m.on && mi == root.shown;
+            width: max(0px, min(self.room-width, self.room-height * self.shape));
+            height: self.width / self.shape;
+            x: m.x * map.width + (m.w * map.width - self.width) / 2;
+            y: m.y * map.height + root.chip-room + (self.room-height - self.height) / 2;
+            opacity: root.capture && m.found && !m.on ? 0.5 : 1;
+            border-radius: 6px;
+            border-width: self.focused ? 2px : 1px;
+            border-color: self.focused ? Palette.accent-background : m.on ? Palette.border : #6b6b6b;
+            background: Palette.background;
+            if !root.capture: Rectangle {
+                accessible-role: button;
+                accessible-label: m.on ? @tr("{}: choose its layout", m.title) : @tr("{}: use this monitor", m.title);
+                accessible-action-default => { root.focus-monitor(mi); }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.focus-monitor(mi); }
+                }
+            }
+            // "New preset": whether the preset uses it, and its grid.
+            if !root.capture: Rectangle {
+                x: 0;
+                y: -root.chip-room;
+                width: min(new-chip.preferred-width, max(120px, parent.width));
+                height: 26px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: frame.focused ? Palette.accent-background : Palette.border;
+                background: chip-touch.has-hover ? Palette.alternate-background : Palette.control-background;
+                accessible-role: checkbox;
+                accessible-label: m.title;
+                accessible-checked: m.on;
+                accessible-action-default => { root.toggle-monitor(mi); }
+                new-chip := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 3px;
+                            border-width: 1px;
+                            border-color: m.on ? Palette.accent-background : Palette.alternate-foreground;
+                            background: m.on ? Palette.accent-background : transparent;
+                            if m.on: Image {
+                                source: @image-url("icons/check.svg");
+                                width: 12px;
+                                height: 12px;
+                                colorize: Palette.accent-foreground;
+                            }
+                        }
+                    }
+                    Text {
+                        text: m.title;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "· " + (m.on ? m.layout-name : @tr("Not used"));
+                        font-size: 12px;
+                        color: Palette.alternate-foreground;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                chip-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-monitor(mi); }
+                }
+            }
+            // "Capture my windows": the grid found, as a plain label.
+            if root.capture: HorizontalLayout {
+                x: 0;
+                y: -root.chip-room;
+                width: min(self.preferred-width, max(120px, parent.width));
+                height: 26px;
+                spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("icons/monitor.svg");
+                        width: 14px;
+                        height: 14px;
+                        colorize: Palette.foreground;
+                    }
+                }
+                Text {
+                    text: m.title;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: "· " + (!m.found ? @tr("no layout") : !m.on ? @tr("left aside") : m.layout-name);
+                    font-size: 12px;
+                    color: Palette.alternate-foreground;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            for z in m.zones: Rectangle {
+                x: z.x * parent.width + 3px;
+                y: z.y * parent.height + 3px;
+                width: max(0px, z.w * parent.width - 6px);
+                height: max(0px, z.h * parent.height - 6px);
+                // A small monitor on the map: what does not fit is cut.
+                clip: true;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: zone-touch.has-hover && zone-touch.enabled ? Palette.accent-background
+                    : z.app != "" && z.kept ? Palette.border : #6b6b6b;
+                background: !root.capture || (z.app != "" && z.kept) ? Palette.control-background : transparent;
+                // A captured app: click it to leave it out of the preset, or to keep it.
+                if root.capture && z.app != "": Rectangle {
+                    accessible-role: button;
+                    accessible-label: z.kept ? @tr("Zone {}: {}, kept", z.number, z.app) : @tr("Zone {}: {}, left aside", z.number, z.app);
+                    accessible-action-default => { root.toggle-zone(mi, z.number); }
+                }
+                if !root.capture: Text {
+                    text: z.number;
+                    font-size: 12px;
+                    color: Palette.alternate-foreground;
+                }
+                if root.capture: Text {
+                    x: 5px;
+                    y: 2px;
+                    text: z.number;
+                    font-size: 11px;
+                    color: Palette.alternate-foreground;
+                }
+                if root.capture: Rectangle {
+                    opacity: z.kept || z.app == "" ? 1 : 0.6;
+                    VerticalLayout {
+                        alignment: center;
+                        padding: 4px;
+                        spacing: 4px;
+                        if z.app != "": HorizontalLayout {
+                            alignment: center;
+                            AppIcon {
+                                icon: z.icon;
+                                width: 24px;
+                                height: 24px;
+                            }
+                        }
+                        Text {
+                            text: z.app == "" ? @tr("Empty") : z.kept ? z.app : @tr("{} · left aside", z.app);
+                            font-size: 12px;
+                            color: z.app != "" && z.kept ? Palette.foreground : Palette.alternate-foreground;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                zone-touch := TouchArea {
+                    enabled: root.capture && z.app != "";
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { root.toggle-zone(mi, z.number); }
+                }
+            }
+            if !m.on: Rectangle {
+                clip: true;
+                Text {
+                    width: parent.width - 16px;
+                    text: !root.capture ? @tr("Not used · click to use it")
+                        : m.found ? @tr("Monitor left aside") : @tr("No window in a zone");
+                    font-size: 12px;
+                    color: Palette.alternate-foreground;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
 }
 
 // A tab of the bar at the top of the window.
@@ -874,14 +1094,49 @@ export component SettingsWindow inherits Window {
     in property <string> preset-starts;
     in property <[AssignedApp]> assigned-apps;
     callback select-preset(int);
-    callback new-preset();
-    callback capture-preset();
     callback duplicate-preset();
     callback delete-preset();
+    // "New preset" opens a dialog: the name, the monitors used and their grids, before the
+    // preset is created. Monitors are indices in `new-preset-monitors`.
+    callback new-preset();
+    in property <bool> new-preset-open;
+    in-out property <string> new-preset-name;
+    in property <[DraftMonitor]> new-preset-monitors;
+    // The monitor whose grids show, and how many monitors are used.
+    in property <int> new-preset-focus;
+    in property <int> new-preset-used;
+    in property <[GridGroup]> new-preset-grids;
+    in property <float> new-preset-ratio: 16 / 9;
+    callback toggle-new-monitor(int);
+    callback focus-new-monitor(int);
+    callback pick-new-grid(string);
+    // With the name typed, empty for "New preset".
+    callback create-preset(string);
+    callback cancel-new-preset();
+    // "Capture my windows" opens a dialog with what was found, to check before the preset is
+    // created. Monitors are indices in `capture-monitors`, the connected monitors.
+    callback capture-preset();
+    in property <bool> capture-open;
+    in-out property <string> capture-name;
+    in property <[DraftMonitor]> capture-monitors;
+    in property <[LooseWindow]> capture-windows;
+    // Whether a window fills a zone; how many apps the preset would place, on how many monitors.
+    in property <bool> capture-found;
+    in property <int> capture-kept;
+    in property <int> capture-kept-monitors;
+    // How many windows in zones "Capture again" found last, -1 before it is clicked.
+    in property <int> recaptured: -1;
+    callback toggle-capture-monitor(int);
+    callback toggle-capture-zone(int, int);
+    callback recapture();
+    // With the name typed, empty for "My setup".
+    callback create-capture(string);
+    callback cancel-capture();
     // Saves the name typed. The app answers through `name-flash`.
     callback rename-preset(string);
-    // What the last rename did, shown for a moment by the name: 0 nothing, 1 saved,
-    // 2 the name was empty and the old one is kept.
+    // What the last rename or dialog did, shown for a moment by the name: 0 nothing, 1 saved,
+    // 2 the name was empty and the old one is kept, 3 a preset was created, 4 a dialog was
+    // cancelled.
     in-out property <int> name-flash;
     callback activate-preset();
     callback copy-preset-command();
@@ -923,7 +1178,7 @@ export component SettingsWindow inherits Window {
     callback set-zone-launch(bool);
     callback clear-zone();
     // A short message at the bottom of the window: 0 none, 1 activating, 2 activated,
-    // 3 activation problems, 4 command copied, 5 windows captured, 6 nothing to capture.
+    // 3 activation problems, 4 command copied.
     in property <int> notice;
     in property <string> notice-text;
 
@@ -1386,7 +1641,7 @@ export component SettingsWindow inherits Window {
                                             animate opacity { duration: 400ms; }
                                             HorizontalLayout {
                                                 spacing: 4px;
-                                                if root.shown-flash == 1: VerticalLayout {
+                                                if root.shown-flash == 1 || root.shown-flash == 3: VerticalLayout {
                                                     alignment: center;
                                                     Image {
                                                         source: @image-url("icons/check.svg");
@@ -1396,8 +1651,11 @@ export component SettingsWindow inherits Window {
                                                     }
                                                 }
                                                 Text {
-                                                    text: root.shown-flash == 1 ? @tr("Saved") : @tr("Empty name: the old one is kept");
-                                                    color: root.shown-flash == 1 ? #6ccb5f : Palette.alternate-foreground;
+                                                    text: root.shown-flash == 1 ? @tr("Saved")
+                                                        : root.shown-flash == 2 ? @tr("Empty name: the old one is kept")
+                                                        : root.shown-flash == 3 ? @tr("Preset created")
+                                                        : @tr("Cancelled: no preset created");
+                                                    color: root.shown-flash == 1 || root.shown-flash == 3 ? #6ccb5f : Palette.alternate-foreground;
                                                     font-size: 12px;
                                                     vertical-alignment: center;
                                                 }
@@ -1861,6 +2119,12 @@ export component SettingsWindow inherits Window {
                                                     }
                                                 }
                                                 PanelCaption { text: @tr("Zones"); }
+                                                if m.placed == 0: Text {
+                                                    text: @tr("Next step: choose an app for each zone.");
+                                                    font-size: 12px;
+                                                    color: Palette.accent-background;
+                                                    wrap: word-wrap;
+                                                }
                                                 for z in m.zones: PanelRow {
                                                     label: z.app != "" ? @tr("Zone {}: {}", z.number, z.app) : @tr("Zone {}: choose an app", z.number);
                                                     clicked => { root.pick-zone(root.panel-monitor, z.number); }
@@ -2556,6 +2820,456 @@ export component SettingsWindow inherits Window {
         }
     }
 
+    // A new preset: its name, the monitors it uses and their grids, before it is created. Its
+    // apps are placed afterwards, on the page.
+    if root.new-preset-open: Rectangle {
+        background: #00000090;
+        init => {
+            new-name-edit.focus();
+            new-name-edit.select-all();
+        }
+        // Clicks do not reach the page behind.
+        TouchArea { }
+        new-keys := FocusScope {
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.cancel-new-preset();
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                width: min(root.width - 48px, 860px);
+                height: min(root.height - 48px, 620px);
+                background: Palette.background;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000080;
+                accessible-role: groupbox;
+                accessible-label: @tr("New preset");
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Title { text: @tr("New preset"); }
+                        Hint { text: @tr("Nothing is created until you click Create."); }
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 20px;
+                        // Widths set here, so that a longer text on the right does not move them.
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 380px;
+                            max-width: 380px;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Name");
+                                font-size: 12px;
+                                color: Palette.alternate-foreground;
+                            }
+                            new-name-edit := LineEdit {
+                                text <=> root.new-preset-name;
+                                accessible-label: @tr("Preset name");
+                                accepted => {
+                                    if (root.new-preset-used > 0) {
+                                        root.create-preset(root.new-preset-name);
+                                    }
+                                }
+                            }
+                            Hint { text: @tr("Enter to create · Escape to cancel. An empty name becomes \"New preset\"."); }
+                            Text {
+                                text: @tr("Monitors used");
+                                font-size: 12px;
+                                color: Palette.alternate-foreground;
+                            }
+                            DraftMap {
+                                vertical-stretch: 1;
+                                min-height: 150px;
+                                monitors: root.new-preset-monitors;
+                                arrangement-ratio: root.arrangement-ratio;
+                                shown: root.new-preset-focus;
+                                toggle-monitor(i) => { root.toggle-new-monitor(i); }
+                                focus-monitor(i) => { root.focus-new-monitor(i); }
+                            }
+                        }
+                        VerticalLayout {
+                            property <DraftMonitor> m: root.new-preset-monitors[root.new-preset-focus];
+                            horizontal-stretch: 1;
+                            preferred-width: 400px;
+                            spacing: 6px;
+                            Text {
+                                text: @tr("Layout");
+                                font-size: 12px;
+                                color: Palette.alternate-foreground;
+                            }
+                            Title {
+                                text: m.title;
+                                overflow: elide;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                min-height: 32px;
+                                Hint {
+                                    text: m.on ? @tr("{} · {}", m.layout-name, @tr("{n} zone" | "{n} zones" % m.zones.length)) : @tr("This monitor is not used by the preset.");
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                if !m.on: Button {
+                                    text: @tr("Use this monitor");
+                                    clicked => {
+                                        // The button goes away: the dialog keeps the keys, for Escape.
+                                        new-keys.focus();
+                                        root.toggle-new-monitor(root.new-preset-focus);
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 1px;
+                                background: Palette.border;
+                            }
+                            new-grids := ScrollView {
+                                vertical-stretch: 1;
+                                LayoutGroups {
+                                    width: new-grids.visible-width;
+                                    padding-top: 4px;
+                                    padding-right: 8px;
+                                    groups: root.new-preset-grids;
+                                    ratio: root.new-preset-ratio;
+                                    enabled: m.on;
+                                    picked(id) => { root.pick-new-grid(id); }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Palette.border;
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    source: @image-url("icons/info.svg");
+                                    width: 14px;
+                                    height: 14px;
+                                    colorize: Palette.alternate-foreground;
+                                }
+                            }
+                            Hint {
+                                text: @tr("Apps are placed next, on the page: the preset opens on its monitor's panel, ready for an app in each zone.");
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        if root.new-preset-used == 0: Text {
+                            text: @tr("Choose at least one monitor.");
+                            font-size: 12px;
+                            color: #ffb35c;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Create");
+                                primary: true;
+                                enabled: root.new-preset-used > 0;
+                                clicked => { root.create-preset(root.new-preset-name); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Cancel");
+                                clicked => { root.cancel-new-preset(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // What "Capture my windows" found on each monitor, to check before the preset is created:
+    // a click on a zone or a monitor's switch leaves it aside.
+    if root.capture-open: Rectangle {
+        background: #00000090;
+        // Clicks do not reach the page behind.
+        TouchArea { }
+        capture-keys := FocusScope {
+            // The name field takes the focus when there is one; otherwise this does, for Escape.
+            property <bool> found: root.capture-found;
+            init => {
+                if (!self.found) {
+                    self.focus();
+                }
+            }
+            changed found => {
+                if (!self.found) {
+                    self.focus();
+                }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    root.cancel-capture();
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                width: min(root.width - 48px, 940px);
+                height: min(root.height - 48px, 640px);
+                background: Palette.background;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: Palette.border;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000080;
+                accessible-role: groupbox;
+                accessible-label: @tr("Capture my windows");
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Title { text: @tr("Capture my windows"); }
+                        Hint { text: @tr("Here is what was found on your monitors. Nothing is created until you click Create the preset."); }
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        spacing: 20px;
+                        // Widths set here, so that a longer text on the right does not move them.
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 440px;
+                            max-width: 440px;
+                            spacing: 6px;
+                            DraftMap {
+                                vertical-stretch: 1;
+                                min-height: 150px;
+                                capture: true;
+                                monitors: root.capture-monitors;
+                                arrangement-ratio: root.arrangement-ratio;
+                                toggle-zone(i, z) => { root.toggle-capture-zone(i, z); }
+                            }
+                            Hint { text: root.capture-found ? @tr("Click a zone to leave its app aside.") : @tr("No layout found: no window fills a zone."); }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            preferred-width: 420px;
+                            spacing: 8px;
+                            if root.capture-found: VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: @tr("Preset name");
+                                    font-size: 12px;
+                                    color: Palette.alternate-foreground;
+                                }
+                                LineEdit {
+                                    text <=> root.capture-name;
+                                    accessible-label: @tr("Preset name");
+                                    init => {
+                                        self.focus();
+                                        self.select-all();
+                                    }
+                                    accepted => {
+                                        if (root.capture-kept > 0) {
+                                            root.create-capture(root.capture-name);
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: @tr("Monitors");
+                                    font-size: 12px;
+                                    color: Palette.alternate-foreground;
+                                }
+                                // Wrapped, so that a monitor where nothing was found takes no room.
+                                for m[i] in root.capture-monitors: VerticalLayout {
+                                    padding-bottom: m.found ? 6px : 0px;
+                                    if m.found: Rectangle {
+                                        border-radius: 4px;
+                                        border-width: 1px;
+                                        border-color: Palette.border;
+                                        background: Palette.alternate-background;
+                                        HorizontalLayout {
+                                            padding: 8px;
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Switch {
+                                                    checked: m.on;
+                                                    accessible-label: @tr("Use {}", m.title);
+                                                    toggled => {
+                                                        // The rows are rebuilt: the dialog keeps the keys, for Escape.
+                                                        capture-keys.focus();
+                                                        root.toggle-capture-monitor(i);
+                                                    }
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                Text {
+                                                    text: m.title;
+                                                    font-weight: 600;
+                                                    overflow: elide;
+                                                }
+                                                Hint {
+                                                    text: !m.on ? @tr("Monitor left aside: its windows will not be in the preset")
+                                                        : m.aside == 0 ? @tr("{} · {}", m.layout-name, @tr("{n} window found" | "{n} windows found" % m.windows))
+                                                        : @tr("{} · {}", m.layout-name, @tr("{n} window found" | "{n} windows found" % m.windows)) + " (" + @tr("{n} left aside" | "{n} left aside" % m.aside) + ")";
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !root.capture-found: VerticalLayout {
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("icons/warning.svg");
+                                            width: 16px;
+                                            height: 16px;
+                                            colorize: #ffb35c;
+                                        }
+                                    }
+                                    Text {
+                                        text: @tr("No window fills a zone");
+                                        font-size: 16px;
+                                        font-weight: 600;
+                                        color: #ffb35c;
+                                        wrap: word-wrap;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                Text {
+                                    text: @tr("To capture, first place your windows in zones with the snap bar:");
+                                    wrap: word-wrap;
+                                }
+                                VerticalLayout {
+                                    padding-left: 4px;
+                                    spacing: 4px;
+                                    Text {
+                                        text: @tr("1. Drag a window to the top of the screen: the snap bar appears.");
+                                        wrap: word-wrap;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    Text {
+                                        text: @tr("2. Drop it on the layout and the zone you want.");
+                                        wrap: word-wrap;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                    Text {
+                                        text: @tr("3. Do the same on each monitor, then capture again.");
+                                        wrap: word-wrap;
+                                        color: Palette.alternate-foreground;
+                                    }
+                                }
+                            }
+                            if root.capture-windows.length > 0: Text {
+                                text: root.capture-found ? @tr("Windows found in no zone (left aside)") : @tr("Windows found, in no zone");
+                                font-size: 12px;
+                                color: Palette.alternate-foreground;
+                            }
+                            loose-scroll := ScrollView {
+                                vertical-stretch: 1;
+                                min-height: 40px;
+                                VerticalLayout {
+                                    width: loose-scroll.visible-width;
+                                    alignment: start;
+                                    spacing: 4px;
+                                    for w in root.capture-windows: HorizontalLayout {
+                                        padding-left: 8px;
+                                        padding-right: 8px;
+                                        spacing: 10px;
+                                        AppIcon {
+                                            icon: w.icon;
+                                            width: 20px;
+                                            height: 20px;
+                                        }
+                                        Text {
+                                            text: w.why == 1 ? @tr("{}: minimized", w.name) : w.why == 2 ? @tr("{}: maximized", w.name) : @tr("{}: outside the zones", w.name);
+                                            color: Palette.alternate-foreground;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Button {
+                                    text: @tr("Capture again");
+                                    primary: !root.capture-found;
+                                    icon: @image-url("icons/refresh.svg");
+                                    icon-size: 14px;
+                                    colorize-icon: true;
+                                    clicked => { root.recapture(); }
+                                }
+                                Hint {
+                                    text: root.recaptured < 0 ? "" : root.recaptured == 0 ? @tr("Captured again: still no window in a zone.")
+                                        : @tr("Captured again: {n} window in a zone." | "Captured again: {n} windows in zones." % root.recaptured);
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    accessible-role: text;
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: Palette.border;
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        Hint {
+                            text: root.capture-kept > 0 ? @tr("{} on {}.", @tr("{n} app will be placed" | "{n} apps will be placed" % root.capture-kept), @tr("{n} monitor" | "{n} monitors" % root.capture-kept-monitors))
+                                : root.capture-found ? @tr("Nothing to create: everything is left aside.") : @tr("Nothing to create yet.");
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        if root.capture-found && root.capture-kept == 0: Text {
+                            text: @tr("Keep at least one app.");
+                            font-size: 12px;
+                            color: #ffb35c;
+                            vertical-alignment: center;
+                            accessible-role: text;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Create the preset");
+                                primary: true;
+                                enabled: root.capture-kept > 0;
+                                clicked => { root.create-capture(root.capture-name); }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: @tr("Cancel");
+                                clicked => { root.cancel-capture(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The field that renames a preset, over its name. Slint passes no click through, so a click
     // elsewhere only ends the rename; the next one does what it says.
     if root.name-editing: TouchArea {
@@ -2595,9 +3309,7 @@ export component SettingsWindow inherits Window {
         property <string> message: root.notice == 1 ? @tr("Activating \"{}\"…", root.notice-text)
             : root.notice == 2 ? @tr("\"{}\" activated.", root.notice-text)
             : root.notice == 3 ? @tr("Some apps were not placed: {}", root.notice-text)
-            : root.notice == 4 ? @tr("Copied: {}", root.notice-text)
-            : root.notice == 5 ? @tr("Windows captured: {}. Check the zones, then rename the preset.", root.notice-text)
-            : @tr("No window fills a zone. Place your windows with the snap bar, then capture again.");
+            : @tr("Copied: {}", root.notice-text);
         width: min(root.width - 48px, message-text.preferred-width + 32px);
         height: message-text.preferred-height + 20px;
         x: (root.width - self.width) / 2;

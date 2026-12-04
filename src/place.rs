@@ -57,8 +57,16 @@ pub fn place(hwnd: HWND, target: RECT) -> Result<(), String> {
 /// Where a window is, as `place` puts it: its visible frame, in physical pixels. None for a
 /// minimized or maximized window, which sits in no zone.
 pub fn frame(hwnd: HWND) -> Option<RECT> {
-    let resting = unsafe { !IsZoomed(hwnd).as_bool() && !IsIconic(hwnd).as_bool() };
+    let resting = !maximized(hwnd) && !minimized(hwnd);
     resting.then(|| visible_frame(hwnd)).flatten()
+}
+
+pub fn minimized(hwnd: HWND) -> bool {
+    unsafe { IsIconic(hwnd).as_bool() }
+}
+
+pub fn maximized(hwnd: HWND) -> bool {
+    unsafe { IsZoomed(hwnd).as_bool() }
 }
 
 fn visible_frame(hwnd: HWND) -> Option<RECT> {

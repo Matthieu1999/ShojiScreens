@@ -75,8 +75,19 @@ The settings window runs in its own process and uses no memory once closed.
 
 ## Presets
 
-A preset puts several apps in their zones in one go. In the Presets tab, the map shows your
-monitors as Windows arranges them, and the panel beside it shows what you select:
+A preset puts several apps in their zones in one go. There are two ways to make one:
+
+- "New preset" opens a dialog: name the preset, tick the monitors it uses and choose the grid of
+  each. Nothing is created until you click Create. The preset then opens on its first monitor,
+  ready for an app in each zone;
+- "Capture my windows" opens a dialog with what it finds on each monitor: the layout whose zones
+  hold the most windows, and the app of each of those zones. The windows in no zone are listed,
+  with why (outside the zones, minimized or maximized). Click a zone to leave its app out, or
+  turn a monitor off; "Capture again" reads the windows anew. Nothing is created until you click
+  "Create the preset".
+
+In the Presets tab, the map shows your monitors as Windows arranges them, and the panel beside
+it shows what you select:
 
 - click a monitor's name above it: the panel turns it on or off for the preset. Monitors the
   preset does not use keep their windows where they are;
@@ -92,9 +103,6 @@ monitors as Windows arranges them, and the panel beside it shows what you select
 
 Click the preset's name to rename it: Enter or a click elsewhere saves the name, Escape keeps the
 old one. Above the map, Activate says what it will do before you click it.
-
-"Capture my windows" makes a preset from where your windows are: on each monitor, the layout
-whose zones hold the most windows, and the app of each of those zones.
 
 Activate a preset with "Activate", from the Presets item of the tray menu, or with
 `shojiscreens preset "<name>"`. Open windows are taken most recently used first, one per zone.
