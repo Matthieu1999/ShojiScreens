@@ -106,7 +106,11 @@ Each milestone ends with something usable, and each item is one pull request or 
   with what will change, and kept once confirmed. Apps keep their zone when the new grid has it,
   fill its empty zones otherwise, and are kept aside, not deleted, when no zone is left
   (owner's choice, 2026-12-04: no arrows that could undo a preset by accident).
-- "Capture my windows" makes a preset from where the windows are.
+- "New preset" and "Capture my windows" open a dialog, and nothing is created until it is
+  confirmed (owner's choice, 2026-12-04). New preset: the name, the monitors used and the grid of
+  each; apps are placed afterwards on the page. Capture: what was found on each monitor, with the
+  windows in no zone and why; a zone's app or a whole monitor can be left out, and the capture
+  run again.
 - Activate from the tray, the settings window, or `preset "<name>"` on the command line.
 - A disconnected monitor stays in the preset, shown as such, and is skipped on activation.
 - Presets of the 0.3 format (one entry per app, each with its own layout and zone or span) are

@@ -143,15 +143,33 @@ fn report(result: Result<(), String>, slot: &Slot, problems: &mut Vec<String>) {
     }
 }
 
-/// The monitors whose windows fill zones, as a preset would place them: on each monitor, the
-/// layout whose zones hold the most windows, its snap bar layouts first, and the app of each
-/// of those zones. Minimized and maximized windows sit in no zone.
-pub fn capture(settings: &Settings) -> BTreeMap<String, PresetMonitor> {
-    let windows: Vec<(AppWindow, RECT)> = apps::windows()
-        .into_iter()
-        .filter_map(|w| place::frame(w.hwnd).map(|f| (w, f)))
-        .collect();
-    let frames: Vec<RECT> = windows.iter().map(|(_, f)| *f).collect();
+/// What "Capture my windows" found.
+pub struct Capture {
+    /// The monitors whose windows fill zones, as a preset would place them.
+    pub monitors: BTreeMap<String, PresetMonitor>,
+    /// The other windows, the most recently used first, with why they are in no zone.
+    pub elsewhere: Vec<(AppWindow, Elsewhere)>,
+}
+
+/// Why a captured window is in no zone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Elsewhere {
+    OutsideZones,
+    Minimized,
+    Maximized,
+}
+
+/// On each monitor, the layout whose zones hold the most windows, its snap bar layouts first,
+/// and the app of each of those zones. Minimized and maximized windows sit in no zone.
+pub fn capture(settings: &Settings) -> Capture {
+    let all = apps::windows();
+    // The windows that can be in a zone, by their index in `all`, and their frames.
+    let (resting, frames): (Vec<usize>, Vec<RECT>) = all
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| place::frame(w.hwnd).map(|f| (i, f)))
+        .unzip();
+    let mut in_zone = vec![false; all.len()];
     let mut out = BTreeMap::new();
     for m in monitors::all() {
         let mut layouts = settings.favorites(&m.id);
@@ -163,8 +181,9 @@ pub fn capture(settings: &Settings) -> BTreeMap<String, PresetMonitor> {
         if let Some((layout, zones)) = best_fit(&layouts, m.work, &frames) {
             let zones = zones
                 .into_iter()
-                .map(|(zone, w)| {
-                    let w = &windows[w].0;
+                .map(|(zone, f)| {
+                    in_zone[resting[f]] = true;
+                    let w = &all[resting[f]];
                     let slot = Slot {
                         app: w.exe.clone(),
                         name: apps::display_name(&w.launch, &w.exe),
@@ -183,7 +202,25 @@ pub fn capture(settings: &Settings) -> BTreeMap<String, PresetMonitor> {
             out.insert(m.id, monitor);
         }
     }
-    out
+    let elsewhere = all
+        .into_iter()
+        .zip(in_zone)
+        .filter(|(_, in_zone)| !in_zone)
+        .map(|(w, _)| {
+            let why = if place::minimized(w.hwnd) {
+                Elsewhere::Minimized
+            } else if place::maximized(w.hwnd) {
+                Elsewhere::Maximized
+            } else {
+                Elsewhere::OutsideZones
+            };
+            (w, why)
+        })
+        .collect();
+    Capture {
+        monitors: out,
+        elsewhere,
+    }
 }
 
 /// The layout whose zones hold the most windows, the first one on a tie, with the window in

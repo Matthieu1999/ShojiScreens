@@ -354,9 +354,6 @@ msgstr "Aucune grille ne correspond."
 msgid "No open app matches."
 msgstr "Aucune application ouverte ne correspond."
 
-msgid "No window fills a zone. Place your windows with the snap bar, then capture again."
-msgstr "Aucune fenêtre n’occupe une zone. Placez vos fenêtres avec la barre d’ancrage, puis recommencez la capture."
-
 msgid "Not used"
 msgstr "Non utilisé"
 
@@ -398,9 +395,6 @@ msgstr "Utiliser {} dans ce préréglage"
 
 msgid "Used"
 msgstr "Utilisé"
-
-msgid "Windows captured: {}. Check the zones, then rename the preset."
-msgstr "Fenêtres capturées : {}. Vérifiez les zones, puis renommez le préréglage."
 
 msgid "Your layouts"
 msgstr "Vos dispositions"
@@ -581,3 +575,152 @@ msgstr "Choisissez une autre disposition : la carte en montre un aperçu."
 
 msgid "Confirm"
 msgstr "Confirmer"
+
+msgid "Nothing is created until you click Create."
+msgstr "Rien n’est créé tant que vous n’avez pas cliqué sur Créer."
+
+msgid "Name"
+msgstr "Nom"
+
+msgid "Enter to create · Escape to cancel. An empty name becomes \"New preset\"."
+msgstr "Entrée pour créer · Échap pour annuler. Un nom vide devient « Nouveau préréglage »."
+
+msgid "Monitors used"
+msgstr "Écrans utilisés"
+
+msgid "{}: choose its layout"
+msgstr "{} : choisir sa disposition"
+
+msgid "{}: use this monitor"
+msgstr "{} : utiliser cet écran"
+
+msgid "Not used · click to use it"
+msgstr "Non utilisé · cliquer pour l’utiliser"
+
+msgid "This monitor is not used by the preset."
+msgstr "Cet écran n’est pas utilisé par le préréglage."
+
+msgid "Apps are placed next, on the page: the preset opens on its monitor's panel, ready for an app in each zone."
+msgstr "Les applications se placent ensuite sur la page : le préréglage s’ouvre sur le panneau de son écran, prêt à recevoir une application par zone."
+
+msgid "Choose at least one monitor."
+msgstr "Choisissez au moins un écran."
+
+msgid "Preset created"
+msgstr "Préréglage créé"
+
+msgid "Cancelled: no preset created"
+msgstr "Annulé : aucun préréglage créé"
+
+msgid "Next step: choose an app for each zone."
+msgstr "Étape suivante : choisissez une application pour chaque zone."
+
+msgid "Here is what was found on your monitors. Nothing is created until you click Create the preset."
+msgstr "Voici ce qui a été trouvé sur vos écrans. Rien n’est créé tant que vous n’avez pas cliqué sur Créer le préréglage."
+
+msgid "no layout"
+msgstr "aucune disposition"
+
+msgid "left aside"
+msgstr "laissé de côté"
+
+msgid "Zone {}: {}, kept"
+msgstr "Zone {} : {}, gardée"
+
+msgid "Zone {}: {}, left aside"
+msgstr "Zone {} : {}, laissée de côté"
+
+msgid "Empty"
+msgstr "Vide"
+
+msgid "{} · left aside"
+msgstr "{} · laissée de côté"
+
+msgid "Monitor left aside"
+msgstr "Écran laissé de côté"
+
+msgid "No window in a zone"
+msgstr "Aucune fenêtre dans une zone"
+
+msgid "Click a zone to leave its app aside."
+msgstr "Cliquez sur une zone pour laisser son application de côté."
+
+msgid "No layout found: no window fills a zone."
+msgstr "Aucune disposition trouvée : aucune fenêtre n’occupe une zone."
+
+msgid "Use {}"
+msgstr "Utiliser {}"
+
+msgid "Monitor left aside: its windows will not be in the preset"
+msgstr "Écran laissé de côté : ses fenêtres ne seront pas dans le préréglage"
+
+msgid "{n} window found"
+msgid_plural "{n} windows found"
+msgstr[0] "{n} fenêtre trouvée"
+msgstr[1] "{n} fenêtres trouvées"
+
+msgid "{n} left aside"
+msgid_plural "{n} left aside"
+msgstr[0] "{n} laissée de côté"
+msgstr[1] "{n} laissées de côté"
+
+msgid "No window fills a zone"
+msgstr "Aucune fenêtre n’occupe une zone"
+
+msgid "To capture, first place your windows in zones with the snap bar:"
+msgstr "Pour capturer, placez d’abord vos fenêtres dans des zones avec la barre d’ancrage :"
+
+msgid "1. Drag a window to the top of the screen: the snap bar appears."
+msgstr "1. Faites glisser une fenêtre vers le haut de l’écran : la barre d’ancrage apparaît."
+
+msgid "2. Drop it on the layout and the zone you want."
+msgstr "2. Déposez-la sur la disposition et la zone voulues."
+
+msgid "3. Do the same on each monitor, then capture again."
+msgstr "3. Faites de même sur chaque écran, puis recommencez la capture."
+
+msgid "Windows found in no zone (left aside)"
+msgstr "Fenêtres trouvées dans aucune zone (laissées de côté)"
+
+msgid "Windows found, in no zone"
+msgstr "Fenêtres trouvées, dans aucune zone"
+
+msgid "{}: minimized"
+msgstr "{} : réduite"
+
+msgid "{}: maximized"
+msgstr "{} : agrandie"
+
+msgid "{}: outside the zones"
+msgstr "{} : hors des zones"
+
+msgid "Capture again"
+msgstr "Recommencer la capture"
+
+msgid "Captured again: still no window in a zone."
+msgstr "Capture refaite : toujours aucune fenêtre dans une zone."
+
+msgid "Captured again: {n} window in a zone."
+msgid_plural "Captured again: {n} windows in zones."
+msgstr[0] "Capture refaite : {n} fenêtre dans une zone."
+msgstr[1] "Capture refaite : {n} fenêtres dans des zones."
+
+msgid "{} on {}."
+msgstr "{}, sur {}."
+
+msgid "{n} app will be placed"
+msgid_plural "{n} apps will be placed"
+msgstr[0] "{n} application sera placée"
+msgstr[1] "{n} applications seront placées"
+
+msgid "Nothing to create: everything is left aside."
+msgstr "Rien à créer : tout est laissé de côté."
+
+msgid "Nothing to create yet."
+msgstr "Rien à créer pour l’instant."
+
+msgid "Keep at least one app."
+msgstr "Gardez au moins une application."
+
+msgid "Create the preset"
+msgstr "Créer le préréglage"
