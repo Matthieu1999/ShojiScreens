@@ -32,6 +32,12 @@ Click **Check for updates** in the General tab. ShojiScreens never checks on its
   with the project's release key, whose public half is built into ShojiScreens. A release changed by
   anyone without that key is refused, even on GitHub.
 
+## Discord
+
+New versions of ShojiScreens are announced on the [OliMatthDev Discord server](https://discord.gg/UGNhaHZfGu).
+Pick ShojiScreens in **Channels & Roles** to be pinged when one comes out. Bugs and ideas go in
+ShojiScreens' **feedback** forum there.
+
 ## Snap bar
 
 ShojiScreens stays in the notification area and uses almost no memory.
