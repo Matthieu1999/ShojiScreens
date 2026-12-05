@@ -392,6 +392,14 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
             }
         });
     }
+    {
+        let weak = ui.as_weak();
+        ui.on_open_discord(move || {
+            if let (Err(e), Some(ui)) = (update::open_discord(), weak.upgrade()) {
+                ui.set_error(e.into());
+            }
+        });
+    }
     on!(on_set_windows_bar, |ui, _s, on| {
         match system::set_windows_snap_bar(on) {
             Ok(()) => ui.set_explorer_restart_needed(true),

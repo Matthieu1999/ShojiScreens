@@ -228,6 +228,12 @@ msgstr "Télécharger et installer la version {}"
 msgid "What's new"
 msgstr "Nouveautés"
 
+msgid "New versions are announced there, and you can post bugs and ideas."
+msgstr "Les nouvelles versions y sont annoncées, et vous pouvez y signaler des bugs et proposer des idées."
+
+msgid "Join the Discord server"
+msgstr "Rejoindre le serveur Discord"
+
 msgid "A monitor's snap bar can also be turned off."
 msgstr "La barre d’un écran peut aussi être désactivée."
 
