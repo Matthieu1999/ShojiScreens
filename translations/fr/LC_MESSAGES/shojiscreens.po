@@ -12,8 +12,8 @@ msgstr "Écrans"
 msgid "Your monitors"
 msgstr "Vos écrans"
 
-msgid "Arranged as in Windows. Select one to set its snap bar."
-msgstr "Disposés comme dans Windows. Sélectionnez-en un pour régler sa barre d’ancrage."
+msgid "Arranged as in Windows. Select one to set its snap bar and the space around its windows."
+msgstr "Disposés comme dans Windows. Sélectionnez-en un pour régler sa barre d’ancrage et l’espace autour de ses fenêtres."
 
 msgid "Monitor {}: {}"
 msgstr "Écran {} : {}"
@@ -108,8 +108,8 @@ msgstr "Supprimer"
 msgid "Built-in layouts cannot be changed. Duplicate this one to edit a copy."
 msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Dupliquez celle-ci pour en modifier une copie."
 
-msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}"
-msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement. Sélectionnez une zone pour la diviser ou la supprimer. Identifiant pour la ligne de commande : {}"
+msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split it, remove it, make it empty space or give it space of its own. Command line id: {}"
+msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement. Sélectionnez une zone pour la diviser, la supprimer, en faire un espace vide ou lui donner son propre espace. Identifiant pour la ligne de commande : {}"
 
 msgid "Zone {}"
 msgstr "Zone {}"
@@ -730,3 +730,57 @@ msgstr "Gardez au moins une application."
 
 msgid "Create the preset"
 msgstr "Créer le préréglage"
+
+msgid "Space around windows"
+msgstr "Espace autour des fenêtres"
+
+msgid "Kept free by every layout, preset and command, in pixels at 100 % display scale."
+msgstr "Laissé libre par chaque disposition, préréglage et commande, en pixels à une échelle d’affichage de 100 %."
+
+msgid "Use its own spacing on this monitor"
+msgstr "Utiliser un espacement propre à cet écran"
+
+msgid "All around"
+msgstr "Tout autour"
+
+msgid "Each side"
+msgstr "Chaque côté"
+
+msgid "Around each window"
+msgstr "Autour de chaque fenêtre"
+
+msgid "Top"
+msgstr "Haut"
+
+msgid "Bottom"
+msgstr "Bas"
+
+msgid "Left"
+msgstr "Gauche"
+
+msgid "Right"
+msgstr "Droite"
+
+msgid "Between windows"
+msgstr "Entre les fenêtres"
+
+msgid "{} px"
+msgstr "{} px"
+
+msgid "Zone {}: empty space"
+msgstr "Zone {} : espace vide"
+
+msgid "Make it empty space"
+msgstr "En faire un espace vide"
+
+msgid "Make it a zone again"
+msgstr "En refaire une zone"
+
+msgid "Space around zone {}, on top of the monitor's"
+msgstr "Espace autour de la zone {}, en plus de celui de l’écran"
+
+msgid "Under the monitors, keep space free around windows: the same all around, or each screen edge on its own and the space between windows."
+msgstr "Sous les écrans, laissez de l’espace libre autour des fenêtres : le même tout autour, ou chaque bord de l’écran séparément et l’espace entre les fenêtres."
+
+msgid "Make a zone empty space to keep it free: no window goes there, and the snap bar does not offer it. Or give a zone space of its own around its windows."
+msgstr "Faites d’une zone un espace vide pour la garder libre : aucune fenêtre n’y va, et la barre d’ancrage ne la propose pas. Ou donnez à une zone son propre espace autour de ses fenêtres."

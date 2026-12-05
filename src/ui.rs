@@ -26,7 +26,7 @@ use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::apps::{self, AppWindow};
 use crate::i18n::{self, tr};
-use crate::layout::{self, Dir, Divider, Layout, Part, Split};
+use crate::layout::{self, Dir, Divider, Frac, Layout, Part, Spacing, Split};
 use crate::monitors::{self, Monitor};
 use crate::presets;
 use crate::settings::{MonitorSettings, Preset, PresetMonitor, Settings, Slot};
@@ -184,6 +184,35 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_monitors(ui, s);
     });
+    on!(on_set_own_spacing, |ui, s, own| {
+        let common = s.settings.spacing;
+        if let Some(m) = s.monitor_settings() {
+            m.own_spacing = own;
+            // A new own spacing starts as a copy of the common one.
+            if own && m.spacing == Spacing::default() {
+                m.spacing = common;
+            }
+        }
+        save(ui, s);
+        show_spacing(ui, s);
+    });
+    on!(on_spacing_all_around, |ui, s, all| {
+        if let Some(sp) = s.spacing_mut() {
+            set_all_around(sp, all);
+        }
+        save(ui, s);
+        show_spacing(ui, s);
+    });
+    // Saved once the slider is released: the background app reads the file at each drag.
+    on!(on_edit_spacing, |ui, s, side, v| {
+        if let Some(sp) = s.spacing_mut() {
+            set_side(sp, &side, v);
+        }
+        show_spacing(ui, s);
+    });
+    on!(on_spacing_done, |ui, s| {
+        save(ui, s);
+    });
     on!(on_move_favorite, |ui, s, from, to| {
         if let Some(list) = s.favorites_mut() {
             move_item(list, from, to);
@@ -269,6 +298,29 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
         save(ui, s);
         show_all(ui, s);
+    });
+    on!(on_set_zone_empty, |ui, s, empty| {
+        if let (Some(z), Some(l)) = (s.zone, s.custom_mut()) {
+            l.set_empty(z, empty);
+        }
+        save(ui, s);
+        show_all(ui, s);
+    });
+    on!(on_zone_spacing_all_around, |ui, s, all| {
+        if let Some(sp) = s.zone_spacing_mut() {
+            set_all_around(sp, all);
+        }
+        save(ui, s);
+        show_editor(ui, s);
+    });
+    on!(on_edit_zone_spacing, |ui, s, side, v| {
+        if let Some(sp) = s.zone_spacing_mut() {
+            set_side(sp, &side, v);
+        }
+        show_editor(ui, s);
+    });
+    on!(on_zone_spacing_done, |ui, s| {
+        save(ui, s);
     });
     on!(on_new_draft, |ui, s| {
         s.draft = Some(new_grid(ui.get_draft_columns(), ui.get_draft_rows()));
@@ -681,9 +733,12 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         let Some((id, layout)) = s.presets.change.take() else {
             return;
         };
-        let count = s.settings.layout(&layout).map_or(0, |l| l.zone_count());
+        let usable = s
+            .settings
+            .layout(&layout)
+            .map_or_else(Vec::new, |l| l.usable());
         if let Some(m) = s.preset_monitor_mut(&id) {
-            m.zones = plan(&m.zones, count).zones;
+            m.zones = plan(&m.zones, &usable).zones;
             m.layout = layout;
         }
         save(ui, s);
@@ -853,19 +908,27 @@ fn add_preset(ui: &SettingsWindow, s: &mut State, preset: Preset) {
     show_preset_name(ui, s);
 }
 
-/// The apps of a monitor once it has a grid of `count` zones. Each app keeps its zone when the
-/// grid has it; the others (those kept aside already included) fill the empty zones in turn, and
-/// any left over are kept aside, numbered after the grid's zones.
-fn plan(zones: &BTreeMap<usize, Slot>, count: usize) -> Plan {
+/// The apps of a monitor once it has a grid whose zones take windows or not, as
+/// `Layout::usable` says. Each app keeps its zone when the grid has it and it takes windows; the
+/// others (those kept aside already included) fill the free zones in turn, and any left over are
+/// kept aside, numbered after the grid's zones.
+fn plan(zones: &BTreeMap<usize, Slot>, usable: &[bool]) -> Plan {
+    let count = usable.len();
+    let takes = |z: usize| z.checked_sub(1).and_then(|i| usable.get(i)) == Some(&true);
     let mut out: BTreeMap<usize, Slot> = zones
-        .range(1..=count)
+        .iter()
+        .filter(|(z, _)| takes(**z))
         .map(|(&z, slot)| (z, slot.clone()))
         .collect();
     let kept = out.len();
     let mut moved = Vec::new();
     let mut aside = Vec::new();
-    let mut free = (1..=count).filter(|z| !zones.contains_key(z));
-    for slot in zones.range(count + 1..).map(|(_, slot)| slot) {
+    let mut free = (1..=count).filter(|&z| takes(z) && !zones.contains_key(&z));
+    for slot in zones
+        .iter()
+        .filter(|(z, _)| !takes(**z))
+        .map(|(_, slot)| slot)
+    {
         match free.next() {
             Some(z) => {
                 moved.push((slot.clone(), z));
@@ -877,7 +940,9 @@ fn plan(zones: &BTreeMap<usize, Slot>, count: usize) -> Plan {
             }
         }
     }
-    let empty = (1..=count).filter(|z| !out.contains_key(z)).collect();
+    let empty = (1..=count)
+        .filter(|&z| takes(z) && !out.contains_key(&z))
+        .collect();
     Plan {
         zones: out,
         kept,
@@ -1167,6 +1232,21 @@ impl State {
         Some(list)
     }
 
+    /// The spacing the Monitors tab edits: the selected monitor's own, or the common one.
+    fn spacing_mut(&mut self) -> Option<&mut Spacing> {
+        if self.monitor_settings()?.own_spacing {
+            Some(&mut self.monitor_settings()?.spacing)
+        } else {
+            Some(&mut self.settings.spacing)
+        }
+    }
+
+    /// The space of the selected zone, in a layout that can change.
+    fn zone_spacing_mut(&mut self) -> Option<&mut Spacing> {
+        let z = self.zone?;
+        Some(&mut self.custom_mut()?.zone_mut(z)?.space)
+    }
+
     fn work_ratio(&self) -> f32 {
         self.monitors.get(self.monitor).map_or(16.0 / 9.0, |m| {
             (m.work.right - m.work.left) as f32 / (m.work.bottom - m.work.top).max(1) as f32
@@ -1250,7 +1330,7 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
             .and_then(|m| s.settings.layout(&m.layout))
             .or_else(|| s.settings.layout(&s.settings.first_layout(id)))
             .unwrap_or_else(|| layout::builtins().remove(0));
-        let count = layout.zone_count();
+        let usable = layout.usable();
         let slots = pm.map(|m| m.zones.clone()).unwrap_or_default();
         // A grid being tried shows on the map with the apps it would get, until it is confirmed.
         let tried = s
@@ -1262,7 +1342,7 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
         let previewing = tried.is_some();
         let (shown, shown_slots) = match tried {
             Some(l) => {
-                let zones = plan(&slots, l.zone_count()).zones;
+                let zones = plan(&slots, &l.usable()).zones;
                 (l, zones)
             }
             None => (layout, slots.clone()),
@@ -1281,7 +1361,12 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
 
         let mut zones = Vec::new();
         if used && connected.is_some() {
+            // Empty space takes no app: it is left out of the map.
+            let shown_usable = shown.usable();
             for (i, f) in shown.fractions().0.iter().enumerate() {
+                if !shown_usable[i] {
+                    continue;
+                }
                 let n = i + 1;
                 let (app, icon) = shown_slots
                     .get(&n)
@@ -1302,7 +1387,7 @@ fn show_preset(ui: &SettingsWindow, s: &mut State) {
         let mut aside = Vec::new();
         for (&zone, slot) in slots.iter().filter(|_| used) {
             let (app, icon) = s.presets.look_slot(slot);
-            let off = !(1..=count).contains(&zone);
+            let off = zone.checked_sub(1).and_then(|i| usable.get(i)) != Some(&true);
             if off {
                 aside.push(app.clone());
             } else if slot.launch_if_closed {
@@ -1415,8 +1500,11 @@ fn show_change(ui: &SettingsWindow, s: &mut State) {
             ..Default::default()
         });
     } else {
-        let count = s.settings.layout(&tried).map_or(0, |l| l.zone_count());
-        let plan = plan(&slots, count);
+        let usable = s
+            .settings
+            .layout(&tried)
+            .map_or_else(Vec::new, |l| l.usable());
+        let plan = plan(&slots, &usable);
         if plan.kept > 0 {
             notes.push(ChangeNote {
                 kind: 0,
@@ -1453,13 +1541,15 @@ fn show_change(ui: &SettingsWindow, s: &mut State) {
     ui.set_change_notes(model(notes));
 }
 
-/// The zones of a layout, numbered from 1, for the map of a dialog.
+/// The zones of a layout that take windows, numbered from 1, for the map of a dialog.
 fn draft_zones(layout: &Layout) -> Vec<DraftZone> {
+    let usable = layout.usable();
     layout
         .fractions()
         .0
         .iter()
         .enumerate()
+        .filter(|&(i, _)| usable[i])
         .map(|(i, f)| DraftZone {
             x: f.x as f32,
             y: f.y as f32,
@@ -1817,11 +1907,103 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
     let monitor = s.settings.monitor(id);
     ui.set_monitor_snap_bar(monitor.snap_bar);
     ui.set_monitor_own_favorites(monitor.uses_own_favorites());
+    show_spacing(ui, s);
     let favorites = s.settings.favorites(id);
     let in_bar = |l: &Layout| favorites.iter().any(|f| f.id == l.id);
     ui.set_snap_groups(group_model(layout_groups(&s.settings, |_| true, in_bar)));
     let favorites: Vec<LayoutItem> = favorites.iter().map(|l| item(l, false)).collect();
     ui.set_favorites(ModelRc::new(VecModel::from(favorites)));
+}
+
+/// The selected monitor's spacing. The editor shows the space between windows too.
+fn show_spacing(ui: &SettingsWindow, s: &State) {
+    let id = s.monitors.get(s.monitor).map_or("", |m| m.id.as_str());
+    ui.set_monitor_own_spacing(s.settings.monitor(id).own_spacing);
+    ui.set_monitor_spacing(spacing_view(&s.settings.spacing(id)));
+    // Only the space between windows changes the zones the editor draws.
+    let editor = s.zones_model.clone();
+    let windows = window_fracs(&s.selected(), s);
+    for (i, w) in windows.into_iter().enumerate() {
+        if let (Some(mut z), Some(w)) = (editor.row_data(i), w)
+            && (z.wx, z.wy, z.ww, z.wh) != (w.x as f32, w.y as f32, w.w as f32, w.h as f32)
+        {
+            (z.wx, z.wy, z.ww, z.wh) = (w.x as f32, w.y as f32, w.w as f32, w.h as f32);
+            editor.set_row_data(i, z);
+        }
+    }
+}
+
+fn spacing_view(sp: &Spacing) -> SpacingView {
+    let v = |p: u32| p as i32;
+    SpacingView {
+        all_around: sp.all_around,
+        all: v(sp.all),
+        top: v(sp.top),
+        right: v(sp.right),
+        bottom: v(sp.bottom),
+        left: v(sp.left),
+        between: v(sp.between),
+    }
+}
+
+/// Switching to each side for the first time starts every side from the space all around, so
+/// that nothing moves.
+fn set_all_around(sp: &mut Spacing, all: bool) {
+    if !all && sp.all_around && [sp.top, sp.right, sp.bottom, sp.left, sp.between] == [0; 5] {
+        (sp.top, sp.right, sp.bottom, sp.left, sp.between) =
+            (sp.all, sp.all, sp.all, sp.all, sp.all);
+    }
+    sp.all_around = all;
+}
+
+fn set_side(sp: &mut Spacing, side: &str, v: i32) {
+    let v = v.max(0) as u32;
+    match side {
+        "all" => sp.all = v,
+        "top" => sp.top = v,
+        "right" => sp.right = v,
+        "bottom" => sp.bottom = v,
+        "left" => sp.left = v,
+        "between" => sp.between = v,
+        _ => {}
+    }
+}
+
+/// Where a window goes in each zone, in fractions of the layout, on the selected monitor: with
+/// the space between windows and each zone's own, but not the monitor's edges, which the
+/// editor does not draw. None for empty space.
+fn window_fracs(layout: &Layout, s: &State) -> Vec<Option<Frac>> {
+    let Some(m) = s.monitors.get(s.monitor) else {
+        let zones = layout.fractions().0;
+        return layout
+            .usable()
+            .into_iter()
+            .zip(zones)
+            .map(|(u, z)| u.then_some(z))
+            .collect();
+    };
+    let between = Spacing {
+        all_around: false,
+        between: s.settings.spacing(&m.id).sides(1.0)[4] as u32,
+        ..Default::default()
+    };
+    let work = m.work;
+    let (w, h) = (
+        f64::from((work.right - work.left).max(1)),
+        f64::from((work.bottom - work.top).max(1)),
+    );
+    layout
+        .windows(work, &between, m.scale())
+        .into_iter()
+        .map(|r| {
+            r.map(|r| Frac {
+                x: f64::from(r.left - work.left) / w,
+                y: f64::from(r.top - work.top) / h,
+                w: f64::from(r.right - r.left) / w,
+                h: f64::from(r.bottom - r.top) / h,
+            })
+        })
+        .collect()
 }
 
 fn show_layouts(ui: &SettingsWindow, s: &mut State) {
@@ -1847,17 +2029,28 @@ fn show_layout_list(ui: &SettingsWindow, s: &State) {
 }
 
 fn show_editor(ui: &SettingsWindow, s: &mut State) {
-    let (zones, dividers) = s.selected().fractions();
+    let layout = s.selected();
+    let (zones, dividers) = layout.fractions();
+    let windows = window_fracs(&layout, s);
     let zone_views = zones
         .iter()
+        .zip(&windows)
         .enumerate()
-        .map(|(i, z)| ZoneView {
-            x: z.x as f32,
-            y: z.y as f32,
-            w: z.w as f32,
-            h: z.h as f32,
-            number: i as i32 + 1,
-            selected: s.zone == Some(i),
+        .map(|(i, (z, w))| {
+            let w = w.unwrap_or(*z);
+            ZoneView {
+                x: z.x as f32,
+                y: z.y as f32,
+                w: z.w as f32,
+                h: z.h as f32,
+                number: i as i32 + 1,
+                selected: s.zone == Some(i),
+                empty: windows[i].is_none(),
+                wx: w.x as f32,
+                wy: w.y as f32,
+                ww: w.w as f32,
+                wh: w.h as f32,
+            }
         })
         .collect();
     let divider_views = dividers
@@ -1876,6 +2069,17 @@ fn show_editor(ui: &SettingsWindow, s: &mut State) {
     s.dividers = dividers;
     ui.set_selected_zone(s.zone.map_or(-1, |z| z as i32));
     ui.set_monitor_ratio(s.work_ratio());
+    // What the selected zone allows: the last zone for windows stays one.
+    let usable = layout.usable();
+    let others = |z: usize| usable.iter().enumerate().any(|(i, u)| *u && i != z);
+    let selected = s.zone.filter(|&z| z < usable.len());
+    ui.set_zone_empty(selected.is_some_and(|z| !usable[z]));
+    ui.set_zone_can_empty(selected.is_some_and(others));
+    ui.set_zone_can_remove(selected.is_some_and(|z| usable.len() > 1 && (!usable[z] || others(z))));
+    let space = selected
+        .and_then(|z| layout.zone(z).map(|p| p.space))
+        .unwrap_or_default();
+    ui.set_zone_spacing(spacing_view(&space));
 }
 
 fn show_general(ui: &SettingsWindow) {
@@ -1888,11 +2092,13 @@ fn item(l: &Layout, builtin: bool) -> LayoutItem {
         .fractions()
         .0
         .iter()
-        .map(|z| Zone {
+        .zip(l.usable())
+        .map(|(z, usable)| Zone {
             x: z.x as f32,
             y: z.y as f32,
             w: z.w as f32,
             h: z.h as f32,
+            empty: !usable,
         })
         .collect();
     LayoutItem {
@@ -1945,7 +2151,7 @@ mod tests {
         let zones: BTreeMap<usize, Slot> =
             [(1, app("a")), (3, app("c")), (4, app("d")), (5, app("e"))].into();
 
-        let p = plan(&zones, 3);
+        let p = plan(&zones, &[true; 3]);
         assert_eq!(p.kept, 2);
         assert_eq!(p.moved.len(), 1, "d gets the empty zone 2");
         assert_eq!(p.moved[0].1, 2);
@@ -1956,14 +2162,25 @@ mod tests {
             [(1, "a.exe"), (2, "d.exe"), (3, "c.exe"), (4, "e.exe")].map(|(z, a)| (z, a.into()))
         );
 
-        let p = plan(&zones, 6);
+        let p = plan(&zones, &[true; 6]);
         assert_eq!(p.kept, 4, "every app keeps its zone");
         assert_eq!(p.empty, [2, 6]);
 
-        let p = plan(&zones, 1);
+        let p = plan(&zones, &[true]);
         assert_eq!(p.kept, 1);
         assert_eq!(p.aside.len(), 3);
         assert_eq!(p.zones.len(), 4, "nothing is lost");
+
+        // Zone 1 became empty space: its app moves to the free zone 2, and none is offered zone 1.
+        let p = plan(&zones, &[false, true, true, true, true]);
+        assert_eq!(p.kept, 3);
+        assert_eq!(p.moved.len(), 1);
+        assert_eq!(p.moved[0].1, 2);
+        assert!(
+            p.empty.is_empty(),
+            "empty space is not a zone without an app"
+        );
+        assert!(!p.zones.contains_key(&1));
     }
 
     #[test]

@@ -125,8 +125,12 @@ fn targets<'a>(
             ));
             continue;
         };
-        let rects = layout.zones(monitor.work);
-        out.extend(m.placed(rects.len()).map(|(z, slot)| (slot, rects[z - 1])));
+        let windows = settings.windows(&layout, monitor);
+        let usable = layout.usable();
+        out.extend(
+            m.placed(&usable)
+                .filter_map(|(z, slot)| Some((slot, windows[z - 1]?))),
+        );
     }
     out
 }
@@ -178,7 +182,7 @@ pub fn capture(settings: &Settings) -> Capture {
                 layouts.push(l);
             }
         }
-        if let Some((layout, zones)) = best_fit(&layouts, m.work, &frames) {
+        if let Some((layout, zones)) = best_fit(&layouts, |l| settings.windows(l, &m), &frames) {
             let zones = zones
                 .into_iter()
                 .map(|(zone, f)| {
@@ -225,16 +229,18 @@ pub fn capture(settings: &Settings) -> Capture {
 
 /// The layout whose zones hold the most windows, the first one on a tie, with the window in
 /// each of its zones: a zone number and an index in `frames`, most recently used first.
+/// `windows` says where a window goes in each zone of a layout; empty zones hold none.
 fn best_fit<'a>(
     layouts: &'a [Layout],
-    area: RECT,
+    windows: impl Fn(&Layout) -> Vec<Option<RECT>>,
     frames: &[RECT],
 ) -> Option<(&'a Layout, Vec<(usize, usize)>)> {
     let mut best: Option<(&Layout, Vec<(usize, usize)>)> = None;
     for layout in layouts {
         let mut free = vec![true; frames.len()];
         let mut found = Vec::new();
-        for (i, zone) in layout.zones(area).into_iter().enumerate() {
+        for (i, zone) in windows(layout).into_iter().enumerate() {
+            let Some(zone) = zone else { continue };
             if let Some(w) = (0..frames.len()).find(|&w| free[w] && fills(frames[w], zone)) {
                 free[w] = false;
                 found.push((i + 1, w));
@@ -260,7 +266,7 @@ fn fills(frame: RECT, zone: RECT) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout;
+    use crate::layout::{self, Spacing};
     use windows::Win32::Graphics::Gdi::HMONITOR;
 
     fn open(hwnd: isize, exe: &str, title: &str) -> AppWindow {
@@ -356,6 +362,46 @@ mod tests {
     }
 
     #[test]
+    fn presets_place_nothing_in_empty_space_and_keep_the_spacing() {
+        let work = rect(0, 0, 1000, 500);
+        let monitor = Monitor {
+            id: "here".into(),
+            name: "Here".into(),
+            number: 1,
+            primary: true,
+            area: work,
+            work,
+            handle: HMONITOR::default(),
+        };
+        let mut halves = builtin("columns-2");
+        halves.id = "halves".into();
+        halves.set_empty(0, true);
+        let settings = Settings {
+            layouts: vec![halves],
+            spacing: Spacing {
+                all: 10,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut p = Preset::named("Desk".into());
+        p.monitors.insert(
+            "here".into(),
+            PresetMonitor {
+                used: true,
+                layout: "halves".into(),
+                zones: [(1, slot("a.exe", "")), (2, slot("b.exe", ""))].into(),
+                ..Default::default()
+            },
+        );
+        let mut problems = Vec::new();
+        let placed = targets(&p, &settings, &[monitor], &mut problems);
+        let placed: Vec<_> = placed.iter().map(|(s, r)| (s.app.as_str(), *r)).collect();
+        assert_eq!(placed, [("b.exe", rect(505, 10, 990, 490))]);
+        assert_eq!(settings.placed_apps(&p), 1);
+    }
+
+    #[test]
     fn capture_finds_the_layout_that_holds_the_most_windows() {
         let area = rect(0, 0, 1200, 600);
         let layouts = [
@@ -369,7 +415,8 @@ mod tests {
             rect(100, 100, 300, 300), // floating
             rect(0, 0, 400, 600),     // left third again, used less recently
         ];
-        let (layout, zones) = best_fit(&layouts, area, &frames).unwrap();
+        let fit = |l: &Layout| l.windows(area, &Spacing::default(), 1.0);
+        let (layout, zones) = best_fit(&layouts, fit, &frames).unwrap();
         assert_eq!(layout.id, "columns-3");
         assert_eq!(
             zones,
@@ -378,8 +425,25 @@ mod tests {
         );
 
         let halves = [rect(0, 0, 600, 600), rect(600, 0, 1200, 600)];
-        let (layout, _) = best_fit(&layouts, area, &halves).unwrap();
+        let (layout, _) = best_fit(&layouts, fit, &halves).unwrap();
         assert_eq!(layout.id, "columns-2");
-        assert!(best_fit(&layouts, area, &[rect(100, 100, 300, 300)]).is_none());
+        assert!(best_fit(&layouts, fit, &[rect(100, 100, 300, 300)]).is_none());
+    }
+
+    #[test]
+    fn capture_reads_windows_placed_with_spacing_and_skips_empty_zones() {
+        let area = rect(0, 0, 1200, 600);
+        let around = Spacing {
+            all: 40,
+            ..Default::default()
+        };
+        let mut wide = builtin("wide-center");
+        wide.set_empty(0, true);
+        let layouts = [wide];
+        let fit = |l: &Layout| l.windows(area, &around, 1.0);
+        // Where wide-center puts windows with 40 px all around: 40..300, 340..860, 900..1160.
+        let frames = [rect(340, 40, 860, 560), rect(40, 40, 300, 560)];
+        let (_, zones) = best_fit(&layouts, fit, &frames).unwrap();
+        assert_eq!(zones, [(2, 0)], "the empty first zone holds no window");
     }
 }

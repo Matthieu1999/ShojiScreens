@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{self, Layout};
+use windows::Win32::Foundation::RECT;
+
+use crate::layout::{self, Layout, Spacing};
+use crate::monitors::Monitor;
 
 /// The snap bar's layouts until the user changes them.
 const DEFAULT_FAVORITES: [&str; 4] = ["columns-2", "wide-center", "columns-4", "grid-2x2"];
@@ -24,6 +27,8 @@ pub struct Settings {
     /// Per-monitor settings, by monitor id.
     pub monitors: BTreeMap<String, MonitorSettings>,
     pub presets: Vec<Preset>,
+    /// Space around windows, on every monitor without its own.
+    pub spacing: Spacing,
 }
 
 impl Default for Settings {
@@ -33,6 +38,7 @@ impl Default for Settings {
             favorites: default_favorites(),
             monitors: BTreeMap::new(),
             presets: Vec::new(),
+            spacing: Spacing::default(),
         }
     }
 }
@@ -134,11 +140,12 @@ impl Preset {
 }
 
 impl PresetMonitor {
-    /// The apps placed with a layout of `zone_count` zones: the others are kept aside.
-    pub fn placed(&self, zone_count: usize) -> impl Iterator<Item = (usize, &Slot)> {
+    /// The apps placed with a layout whose zones take windows or not, as `Layout::usable`
+    /// says: the others are kept aside.
+    pub fn placed<'a>(&'a self, usable: &[bool]) -> impl Iterator<Item = (usize, &'a Slot)> {
         self.zones
             .iter()
-            .filter(move |(z, _)| (1..=zone_count).contains(*z))
+            .filter(move |(z, _)| usable.get(*z - 1) == Some(&true))
             .map(|(z, s)| (*z, s))
     }
 }
@@ -155,6 +162,9 @@ pub struct MonitorSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_favorites: Option<bool>,
     pub snap_bar: bool,
+    /// Whether this monitor uses its own spacing instead of the common one.
+    pub own_spacing: bool,
+    pub spacing: Spacing,
 }
 
 impl Default for MonitorSettings {
@@ -164,6 +174,8 @@ impl Default for MonitorSettings {
             favorites: default_favorites(),
             own_favorites: None,
             snap_bar: true,
+            own_spacing: false,
+            spacing: Spacing::default(),
         }
     }
 }
@@ -265,8 +277,8 @@ impl Settings {
             .values()
             .filter(|m| m.used)
             .map(|m| {
-                let zones = self.layout(&m.layout).map_or(0, |l| l.zone_count());
-                m.placed(zones).count()
+                let usable = self.layout(&m.layout).map_or_else(Vec::new, |l| l.usable());
+                m.placed(&usable).count()
             })
             .sum()
     }
@@ -385,7 +397,22 @@ impl Settings {
         self.monitors.get(id).cloned().unwrap_or_default()
     }
 
-    /// The favorite layouts of a monitor that still exist, in order.
+    /// A monitor's spacing: its own if it has one, the common one otherwise.
+    pub fn spacing(&self, monitor_id: &str) -> Spacing {
+        let monitor = self.monitor(monitor_id);
+        if monitor.own_spacing {
+            monitor.spacing
+        } else {
+            self.spacing
+        }
+    }
+
+    /// Where windows go in each zone of `layout` on `monitor`, with its spacing; None for an
+    /// empty zone.
+    pub fn windows(&self, layout: &Layout, monitor: &Monitor) -> Vec<Option<RECT>> {
+        layout.windows(monitor.work, &self.spacing(&monitor.id), monitor.scale())
+    }
+
     /// The snap bar layouts of a monitor that still exist, in order: its own list if it has one,
     /// the common list otherwise.
     pub fn favorites(&self, monitor_id: &str) -> Vec<Layout> {

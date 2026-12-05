@@ -20,6 +20,8 @@ These words are used in the interface, the documentation and the code.
 | Layout | A division of a monitor into zones. Defined in proportions, so it fits any monitor. |
 | Zone | One area of a layout. Zones are numbered part by part: columns left to right, and inside a column, top to bottom. |
 | Divider | A line between zones. Dragged in the layout editor. |
+| Spacing | Space kept free around windows, in pixels at 100 % display scale: the same all around, or each screen edge and the space between windows on their own. Set per monitor, or shared by all. |
+| Empty space | A zone no window goes to. The snap bar does not offer it, and presets give it no app. |
 | Favorite layouts | The layouts the snap bar shows, in the user's order. All monitors share one list, unless a monitor has a list of its own. |
 | Snap bar | The bar that appears at the top of a monitor while a window is dragged there. |
 | Preset | A saved arrangement: which app goes in which zone of which monitor. |
@@ -43,6 +45,7 @@ These words are used in the interface, the documentation and the code.
 | Updates are signed with the project's own key | The installer runs only if it is signed with the release key whose public half is built into the app, so a release changed on GitHub by anyone else is refused. The key is free and kept by the owner. No paid code signing certificate: SmartScreen warns on a first install from the browser. |
 | Every testable delivery raises the version | The owner can tell which build is installed. 1.0.0 is kept for the first release. |
 | Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
+| Spacing is taken inside the zones | Layouts stay proportions, and dividers move zones exactly as before; the space is taken off when a window is placed. A zone keeps its number when it becomes empty space, so presets and commands still point to the same zones. Spacing never makes a window smaller than 120 × 80 pixels, or than its zone. |
 
 ## Built-in layouts
 
@@ -147,6 +150,16 @@ Each milestone ends with something usable, and each item is one pull request or 
   signature is offered as a page to open, not installed.
 - Security review of 0.4: its findings are fixed in 0.4.1 (pull request #23).
 
+### M6b: Spacing and empty space (0.8, from user feedback, 2026-12-05)
+
+- Each monitor keeps space free around windows: one value all around, or each screen edge and the
+  space between windows on their own. Monitors share one spacing unless one has its own.
+- In the layout editor, a zone can be made empty space, or get space of its own around its windows,
+  all around or on chosen sides. Lines are dragged as before; split and merged zones keep these
+  settings. The last zone that takes windows cannot be emptied or removed.
+- The snap bar outlines empty space and does not offer it, and its preview shows where the window
+  goes with the spacing. Presets, Capture my windows and `snap` use the same spacing.
+
 ### M7: Release 1.0
 
 - Set the version to 1.0.0 and publish it with `scripts/release.ps1`.
@@ -164,7 +177,6 @@ These are left out until someone asks for them:
 
 - Keyboard shortcuts per zone.
 - A full-screen zone overlay while holding Shift during a drag.
-- Gaps between zones.
 - Free-form or overlapping zones.
 - Awareness of virtual desktops.
 - Re-applying presets when a monitor is reconnected.
