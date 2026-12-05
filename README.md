@@ -61,7 +61,7 @@ notifies you when it is on.
 There are three ways to open the settings: click the tray icon, run `shojiscreens settings`,
 or launch ShojiScreens again from the Start menu while it runs.
 
-![The Layouts tab: the layout list, and the editor showing a custom layout with four zones](docs/images/layout-editor.png)
+![The Layouts tab: the layout list, and the editor showing a custom layout whose second zone is selected with space around its window, and whose last zone is empty space. Each window shows its size in pixels, and the panel below sets the space](docs/images/layout-editor.png)
 
 - **Monitors**: your monitors as Windows arranges them, and the layouts of the snap bar, in order.
   - All monitors share one list.
