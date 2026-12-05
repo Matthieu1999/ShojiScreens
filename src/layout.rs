@@ -11,6 +11,9 @@ pub struct Layout {
     pub id: String,
     pub name: String,
     pub root: Split,
+    /// Space around the windows placed with this layout: its screen edges, and between windows.
+    #[serde(default, skip_serializing_if = "Spacing::is_zero")]
+    pub spacing: Spacing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,8 +60,8 @@ impl Part {
     }
 }
 
-/// Space kept free around windows, in pixels at 100 % display scale. A monitor's spacing keeps
-/// its screen edges free, and the space between windows; a zone's adds to that zone's sides,
+/// Space kept free around windows, in pixels at 100 % display scale. A layout's spacing keeps
+/// the screen edges free, and the space between windows; a zone's adds to that zone's sides,
 /// and its `between` is unused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -138,20 +141,25 @@ impl Layout {
         out.into_iter().map(|(_, part)| !part.empty).collect()
     }
 
-    /// Where a window goes in each zone, in tree order, or None for an empty zone. The monitor's
-    /// spacing keeps the edges of `work` free and the zones split the rest, so dragging a line
-    /// still moves zones the same way. Then each zone keeps half the space between windows on
-    /// the sides it shares with another zone, and its own space.
-    pub fn windows(&self, work: RECT, spacing: &Spacing, scale: f64) -> Vec<Option<RECT>> {
-        let [top, right, bottom, left, between] = spacing.sides(scale);
-        let min = (px(MIN_WINDOW.0, scale), px(MIN_WINDOW.1, scale));
+    /// What the zones split: `work` minus the layout's space at the screen edges.
+    pub fn area(&self, work: RECT, scale: f64) -> RECT {
+        let [top, right, bottom, left, _] = self.spacing.sides(scale);
         let area = RECT {
             left: work.left + left,
             top: work.top + top,
             right: work.right - right,
             bottom: work.bottom - bottom,
         };
-        let area = at_least(area, work, min);
+        at_least(area, work, min_window(scale))
+    }
+
+    /// Where a window goes in each zone, in tree order, or None for an empty zone. The zones
+    /// split the `area`, so dragging a line still moves zones the same way. Then each zone keeps
+    /// half the space between windows on the sides it shares with another zone, and its own space.
+    pub fn windows(&self, work: RECT, scale: f64) -> Vec<Option<RECT>> {
+        let between = self.spacing.sides(scale)[4];
+        let min = min_window(scale);
+        let area = self.area(work, scale);
         // Rounded so that two neighbours are exactly `between` apart.
         let (before, after) = (between - between / 2, between / 2);
         let mut zones = Vec::new();
@@ -243,8 +251,9 @@ fn collect<'a>(split: &'a Split, area: RECT, out: &mut Vec<(RECT, &'a Part)>) {
     }
 }
 
-fn px(v: f64, scale: f64) -> i32 {
-    (v * scale).round() as i32
+fn min_window(scale: f64) -> (i32, i32) {
+    let px = |v: f64| (v * scale).round() as i32;
+    (px(MIN_WINDOW.0), px(MIN_WINDOW.1))
 }
 
 /// `r`, or where it is narrower or shorter than `min`, that size centered on it, never larger
@@ -329,6 +338,7 @@ impl Layout {
                 dir: Dir::Columns,
                 parts: vec![column; ncols.max(1)],
             },
+            spacing: Spacing::default(),
         }
     }
 
@@ -560,20 +570,23 @@ pub fn snap(at: f64) -> f64 {
     at
 }
 
-/// The layouts every user has, named in the interface language. They are read-only; a copy can
-/// be edited. Their ids never change.
+/// The layouts every user has, named in the interface language. Their lines and zones are fixed,
+/// and a copy can be edited; their spacing and empty zones can be set (`Settings` keeps them).
+/// Their ids never change.
 pub fn builtins() -> Vec<Layout> {
     use Dir::*;
     let cols = |id: &str, name: &str, sizes: &[f64]| Layout {
         id: id.into(),
         name: name.into(),
         root: Split::even(Columns, sizes),
+        spacing: Spacing::default(),
     };
     let grid = Layout::grid;
     let rows = |id: &str, name: &str, n: usize| Layout {
         id: id.into(),
         name: name.into(),
         root: Split::even(Rows, &vec![1.0; n]),
+        spacing: Spacing::default(),
     };
     vec![
         cols("columns-2", tr("2 columns"), &[1.0, 1.0]),
@@ -592,6 +605,7 @@ pub fn builtins() -> Vec<Layout> {
                 dir: Columns,
                 parts: vec![Part::zone(1.0), Part::split(1.0, Rows, &[1.0, 1.0])],
             },
+            spacing: Spacing::default(),
         },
         grid("grid-2x2", tr("2 × 2 grid"), 2, 2),
         grid("grid-3x2", tr("3 × 2 grid"), 3, 2),
@@ -627,7 +641,14 @@ mod tests {
 
     /// Where windows go in `AREA` without any spacing.
     fn plain(l: &Layout) -> Vec<Option<RECT>> {
-        l.windows(AREA, &Spacing::default(), 1.0)
+        l.windows(AREA, 1.0)
+    }
+
+    fn spaced(id: &str, spacing: Spacing) -> Layout {
+        Layout {
+            spacing,
+            ..builtin(id)
+        }
     }
 
     fn sides(top: u32, right: u32, bottom: u32, left: u32, between: u32) -> Spacing {
@@ -825,34 +846,26 @@ mod tests {
 
     #[test]
     fn spacing_all_around_keeps_the_edges_and_the_space_between_windows() {
-        let l = builtin("wide-center");
         let around = Spacing {
             all: 10,
             ..Default::default()
         };
-        let w: Vec<RECT> = l
-            .windows(AREA, &around, 1.0)
-            .into_iter()
-            .flatten()
-            .collect();
+        let l = spaced("wide-center", around);
+        let w: Vec<RECT> = l.windows(AREA, 1.0).into_iter().flatten().collect();
         // Zones split 10..1190: edges at 305 and 895; each window keeps half the space.
         assert_eq!(w[0], rect(10, 10, 300, 590));
         assert_eq!(w[1], rect(310, 10, 890, 590));
         assert_eq!(w[2], rect(900, 10, 1190, 590));
         // At 150 %, the space is 15 px.
-        let w = l.windows(AREA, &around, 1.5);
+        let w = l.windows(AREA, 1.5);
         assert_eq!(w[0].unwrap().left, 15);
         assert_eq!(w[1].unwrap().left - w[0].unwrap().right, 15);
     }
 
     #[test]
     fn each_side_on_its_own() {
-        let l = builtin("grid-2x2");
-        let w: Vec<RECT> = l
-            .windows(AREA, &sides(40, 0, 0, 0, 7), 1.0)
-            .into_iter()
-            .flatten()
-            .collect();
+        let l = spaced("grid-2x2", sides(40, 0, 0, 0, 7));
+        let w: Vec<RECT> = l.windows(AREA, 1.0).into_iter().flatten().collect();
         assert_eq!(
             w[0],
             rect(0, 40, 597, 317),
@@ -867,7 +880,7 @@ mod tests {
         let mut l = builtin("wide-center");
         l.zone_mut(1).unwrap().space = sides(0, 50, 20, 50, 0);
         assert!(l.set_empty(0, true));
-        let w = l.windows(AREA, &Spacing::default(), 1.0);
+        let w = l.windows(AREA, 1.0);
         assert_eq!(w[0], None);
         assert_eq!(w[1], Some(rect(350, 0, 850, 580)));
         assert_eq!(w[2], Some(rect(900, 0, 1200, 600)));
@@ -881,15 +894,16 @@ mod tests {
 
     #[test]
     fn spacing_never_makes_a_window_too_small() {
-        let l = builtin("columns-4");
-        let w = l.windows(AREA, &sides(0, 0, 0, 0, 280), 1.0);
+        let l = spaced("columns-4", sides(0, 0, 0, 0, 280));
+        let w = l.windows(AREA, 1.0);
         // Zones are 300 wide: 20 px would be left, so the window keeps 120 px, centered.
         let middle = w[1].unwrap();
         assert_eq!(middle.right - middle.left, 120);
         assert!(middle.left >= 300 && middle.right <= 600);
         // A zone narrower than that stays whole.
         let tiny = rect(0, 0, 400, 600);
-        let w = l.windows(tiny, &sides(0, 0, 0, 0, 80), 1.0);
+        let l = spaced("columns-4", sides(0, 0, 0, 0, 80));
+        let w = l.windows(tiny, 1.0);
         assert_eq!(w[0], Some(rect(0, 0, 100, 600)));
     }
 
@@ -931,6 +945,7 @@ mod tests {
         let mut l = builtin("columns-2");
         let json = serde_json::to_string(&l).unwrap();
         assert!(!json.contains("empty") && !json.contains("space"), "{json}");
+        l.spacing = sides(30, 0, 0, 0, 8);
         l.set_empty(0, true);
         l.zone_mut(1).unwrap().space = Spacing {
             all: 12,

@@ -67,19 +67,21 @@ or launch ShojiScreens again from the Start menu while it runs.
   - All monitors share one list.
   - Tick "Use its own layouts on this monitor" to give a monitor a list of its own.
   - Each monitor's snap bar can also be turned off.
-  - Under the monitors, "Space around windows" keeps space free around every window placed: the same
-    all around, or each screen edge on its own (the top only, for example) and the space between
-    windows. Values are in pixels at 100 % display scale. All monitors share it, unless "Use its own
-    spacing on this monitor" is ticked.
 - **Layouts**: the built-in layouts and your own.
   - Create a grid of up to 8 × 8, or duplicate any layout.
   - In the editor, drag a line to resize the zones next to it. Each column's rows move on their own.
   - Lines stick to halves, thirds and quarters. Hold Alt while grabbing a line to place it freely.
   - Select a zone to split it into columns or rows, or to remove it.
-  - "Make it empty space" keeps a zone free: no window goes there, and the snap bar does not offer it.
-    Its lines are dragged like any other, so it can push the other zones aside by as much as you like.
-  - A selected zone can also get space of its own around its windows, all around or on chosen sides,
-    on top of the monitor's. The editor draws each zone's window inside it.
+  - Each layout keeps its own space around windows, under the editor: the same all around, or each
+    screen edge on its own (the top only, for example) and the space between windows. Values are in
+    pixels at 100 % display scale.
+  - Select a zone, and the same panel sets that zone's own space, on top of the layout's;
+    "Whole layout" goes back. "Make it empty space" keeps a zone free: no window goes there, and the
+    snap bar does not offer it. Its lines are dragged like any other, so it can push the other zones
+    aside by as much as you like.
+  - The editor draws the layout on the selected monitor: the space at its edges, each zone's window
+    inside it, and that window's size in pixels.
+  - Built-in layouts keep their lines and zones, but their space and empty zones can be set too.
   - Changes are saved as you make them.
 - **Presets**: see below.
 - **General**: start with Windows, the Windows snap bar switch, and About.
@@ -139,7 +141,7 @@ shojiscreens quit
 `quit` closes the background app and the settings window, and waits until they exit.
 
 `snap` moves a window to a zone of a layout, on the window's monitor or on monitor `<n>`.
-Zones fill the work area: the monitor minus the taskbar, minus the space around windows if one is set.
+Zones fill the work area: the monitor minus the taskbar, minus the layout's space around windows.
 A zone that is empty space cannot be a target. The window is the foreground one,
 or with `--app` the most recently used window of that app (an executable name such as
 `chrome.exe`, or a path). `--launch` starts the app if it has no window.
@@ -188,7 +190,7 @@ The settings window writes `%APPDATA%\ShojiScreens\settings.json`, which can als
 
 A layout splits the monitor into `columns` or `rows`. Each part has a relative `size`, and is a zone
 unless it has its own `split`. A zone can also have `"empty": true`, and a `space` of its own, written
-like the spacing below.
+like the layout's `spacing` below.
 
 The snap bar's layouts are in the same file.
 - `favorites` is the list all monitors share. By default it holds `columns-2`, `wide-center`,
@@ -204,13 +206,24 @@ The snap bar's layouts are in the same file.
 }
 ```
 
-The space around windows is `spacing`, in pixels at 100 % display scale. With `all_around`, `all`
-applies to the screen edges and between windows; otherwise `top`, `right`, `bottom`, `left` and
-`between` apply. A monitor gets its own with `own_spacing` and `spacing` in its entry of `monitors`.
+A layout's space around windows is its `spacing`, in pixels at 100 % display scale. With
+`all_around`, `all` applies to the screen edges and between windows; otherwise `top`, `right`,
+`bottom`, `left` and `between` apply. What is set on a built-in layout is kept in `builtin_layouts`,
+by layout id: its `spacing`, and its `zones` by number.
 
 ```json
 {
-  "spacing": { "all_around": false, "top": 40, "right": 0, "bottom": 0, "left": 0, "between": 12 }
+  "layouts": [
+    {
+      "id": "main-and-side",
+      "name": "Main and side",
+      "root": { "dir": "columns", "parts": [{ "size": 2 }, { "size": 1, "empty": true }] },
+      "spacing": { "all_around": false, "top": 40, "right": 0, "bottom": 0, "left": 0, "between": 12 }
+    }
+  ],
+  "builtin_layouts": {
+    "wide-center": { "spacing": { "all_around": true, "all": 16 }, "zones": { "2": { "space": { "all": 40 } } } }
+  }
 }
 ```
 

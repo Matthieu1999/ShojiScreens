@@ -125,7 +125,7 @@ fn targets<'a>(
             ));
             continue;
         };
-        let windows = settings.windows(&layout, monitor);
+        let windows = layout.windows(monitor.work, monitor.scale());
         let usable = layout.usable();
         out.extend(
             m.placed(&usable)
@@ -182,7 +182,8 @@ pub fn capture(settings: &Settings) -> Capture {
                 layouts.push(l);
             }
         }
-        if let Some((layout, zones)) = best_fit(&layouts, |l| settings.windows(l, &m), &frames) {
+        if let Some((layout, zones)) = best_fit(&layouts, |l| l.windows(m.work, m.scale()), &frames)
+        {
             let zones = zones
                 .into_iter()
                 .map(|(zone, f)| {
@@ -376,12 +377,12 @@ mod tests {
         let mut halves = builtin("columns-2");
         halves.id = "halves".into();
         halves.set_empty(0, true);
+        halves.spacing = Spacing {
+            all: 10,
+            ..Default::default()
+        };
         let settings = Settings {
             layouts: vec![halves],
-            spacing: Spacing {
-                all: 10,
-                ..Default::default()
-            },
             ..Default::default()
         };
         let mut p = Preset::named("Desk".into());
@@ -415,7 +416,7 @@ mod tests {
             rect(100, 100, 300, 300), // floating
             rect(0, 0, 400, 600),     // left third again, used less recently
         ];
-        let fit = |l: &Layout| l.windows(area, &Spacing::default(), 1.0);
+        let fit = |l: &Layout| l.windows(area, 1.0);
         let (layout, zones) = best_fit(&layouts, fit, &frames).unwrap();
         assert_eq!(layout.id, "columns-3");
         assert_eq!(
@@ -439,8 +440,9 @@ mod tests {
         };
         let mut wide = builtin("wide-center");
         wide.set_empty(0, true);
+        wide.spacing = around;
         let layouts = [wide];
-        let fit = |l: &Layout| l.windows(area, &around, 1.0);
+        let fit = |l: &Layout| l.windows(area, 1.0);
         // Where wide-center puts windows with 40 px all around: 40..300, 340..860, 900..1160.
         let frames = [rect(340, 40, 860, 560), rect(40, 40, 300, 560)];
         let (_, zones) = best_fit(&layouts, fit, &frames).unwrap();

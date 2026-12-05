@@ -184,35 +184,6 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         save(ui, s);
         show_monitors(ui, s);
     });
-    on!(on_set_own_spacing, |ui, s, own| {
-        let common = s.settings.spacing;
-        if let Some(m) = s.monitor_settings() {
-            m.own_spacing = own;
-            // A new own spacing starts as a copy of the common one.
-            if own && m.spacing == Spacing::default() {
-                m.spacing = common;
-            }
-        }
-        save(ui, s);
-        show_spacing(ui, s);
-    });
-    on!(on_spacing_all_around, |ui, s, all| {
-        if let Some(sp) = s.spacing_mut() {
-            set_all_around(sp, all);
-        }
-        save(ui, s);
-        show_spacing(ui, s);
-    });
-    // Saved once the slider is released: the background app reads the file at each drag.
-    on!(on_edit_spacing, |ui, s, side, v| {
-        if let Some(sp) = s.spacing_mut() {
-            set_side(sp, &side, v);
-        }
-        show_spacing(ui, s);
-    });
-    on!(on_spacing_done, |ui, s| {
-        save(ui, s);
-    });
     on!(on_move_favorite, |ui, s, from, to| {
         if let Some(list) = s.favorites_mut() {
             move_item(list, from, to);
@@ -259,8 +230,9 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
             show_monitors(ui, s);
         }
     });
+    // -1: none, so the space panel edits the whole layout.
     on!(on_select_zone, |ui, s, i| {
-        s.zone = Some(i as usize);
+        s.zone = usize::try_from(i).ok();
         show_editor(ui, s);
     });
     on!(on_move_divider, |ui, s, id, at, free| {
@@ -300,26 +272,23 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_all(ui, s);
     });
     on!(on_set_zone_empty, |ui, s, empty| {
-        if let (Some(z), Some(l)) = (s.zone, s.custom_mut()) {
-            l.set_empty(z, empty);
+        if let Some(z) = s.zone {
+            s.tweak(|l| _ = l.set_empty(z, empty));
         }
         save(ui, s);
         show_all(ui, s);
     });
-    on!(on_zone_spacing_all_around, |ui, s, all| {
-        if let Some(sp) = s.zone_spacing_mut() {
-            set_all_around(sp, all);
-        }
+    on!(on_space_all_around, |ui, s, all| {
+        s.edit_space(|sp| set_all_around(sp, all));
         save(ui, s);
         show_editor(ui, s);
     });
-    on!(on_edit_zone_spacing, |ui, s, side, v| {
-        if let Some(sp) = s.zone_spacing_mut() {
-            set_side(sp, &side, v);
-        }
+    // Saved once the slider is released: the background app reads the file at each drag.
+    on!(on_edit_space, |ui, s, side, v| {
+        s.edit_space(|sp| set_side(sp, &side, v));
         show_editor(ui, s);
     });
-    on!(on_zone_spacing_done, |ui, s| {
+    on!(on_space_done, |ui, s| {
         save(ui, s);
     });
     on!(on_new_draft, |ui, s| {
@@ -1232,19 +1201,29 @@ impl State {
         Some(list)
     }
 
-    /// The spacing the Monitors tab edits: the selected monitor's own, or the common one.
-    fn spacing_mut(&mut self) -> Option<&mut Spacing> {
-        if self.monitor_settings()?.own_spacing {
-            Some(&mut self.monitor_settings()?.spacing)
-        } else {
-            Some(&mut self.settings.spacing)
+    /// Changes the selected layout's space or its zones' settings. A built-in layout keeps them
+    /// in the settings, since its lines and zones are fixed.
+    fn tweak(&mut self, f: impl FnOnce(&mut Layout)) {
+        if let Some(l) = self.custom_mut() {
+            f(l);
+            return;
         }
+        let mut l = self.selected();
+        f(&mut l);
+        self.settings.set_builtin(&l);
     }
 
-    /// The space of the selected zone, in a layout that can change.
-    fn zone_spacing_mut(&mut self) -> Option<&mut Spacing> {
-        let z = self.zone?;
-        Some(&mut self.custom_mut()?.zone_mut(z)?.space)
+    /// Changes the space the panel shows: the selected zone's, or the whole layout's.
+    fn edit_space(&mut self, f: impl FnOnce(&mut Spacing)) {
+        let zone = self.zone;
+        self.tweak(|l| match zone {
+            Some(z) => {
+                if let Some(part) = l.zone_mut(z) {
+                    f(&mut part.space);
+                }
+            }
+            None => f(&mut l.spacing),
+        });
     }
 
     fn work_ratio(&self) -> f32 {
@@ -1907,30 +1886,11 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
     let monitor = s.settings.monitor(id);
     ui.set_monitor_snap_bar(monitor.snap_bar);
     ui.set_monitor_own_favorites(monitor.uses_own_favorites());
-    show_spacing(ui, s);
     let favorites = s.settings.favorites(id);
     let in_bar = |l: &Layout| favorites.iter().any(|f| f.id == l.id);
     ui.set_snap_groups(group_model(layout_groups(&s.settings, |_| true, in_bar)));
     let favorites: Vec<LayoutItem> = favorites.iter().map(|l| item(l, false)).collect();
     ui.set_favorites(ModelRc::new(VecModel::from(favorites)));
-}
-
-/// The selected monitor's spacing. The editor shows the space between windows too.
-fn show_spacing(ui: &SettingsWindow, s: &State) {
-    let id = s.monitors.get(s.monitor).map_or("", |m| m.id.as_str());
-    ui.set_monitor_own_spacing(s.settings.monitor(id).own_spacing);
-    ui.set_monitor_spacing(spacing_view(&s.settings.spacing(id)));
-    // Only the space between windows changes the zones the editor draws.
-    let editor = s.zones_model.clone();
-    let windows = window_fracs(&s.selected(), s);
-    for (i, w) in windows.into_iter().enumerate() {
-        if let (Some(mut z), Some(w)) = (editor.row_data(i), w)
-            && (z.wx, z.wy, z.ww, z.wh) != (w.x as f32, w.y as f32, w.w as f32, w.h as f32)
-        {
-            (z.wx, z.wy, z.ww, z.wh) = (w.x as f32, w.y as f32, w.w as f32, w.h as f32);
-            editor.set_row_data(i, z);
-        }
-    }
 }
 
 fn spacing_view(sp: &Spacing) -> SpacingView {
@@ -1969,41 +1929,50 @@ fn set_side(sp: &mut Spacing, side: &str, v: i32) {
     }
 }
 
-/// Where a window goes in each zone, in fractions of the layout, on the selected monitor: with
-/// the space between windows and each zone's own, but not the monitor's edges, which the
-/// editor does not draw. None for empty space.
-fn window_fracs(layout: &Layout, s: &State) -> Vec<Option<Frac>> {
+/// Where windows go with `layout` on the selected monitor, for the editor: the layout's space at
+/// the screen edges in fractions of the work area (left, top, right, bottom), then each zone's
+/// window in fractions of the zones' area, with its size in pixels. None for empty space.
+fn editor_windows(layout: &Layout, s: &State) -> ([f32; 4], Vec<Option<(Frac, String)>>) {
     let Some(m) = s.monitors.get(s.monitor) else {
         let zones = layout.fractions().0;
-        return layout
-            .usable()
+        let usable = layout.usable();
+        let windows = zones
             .into_iter()
-            .zip(zones)
-            .map(|(u, z)| u.then_some(z))
+            .zip(usable)
+            .map(|(z, u)| u.then(|| (z, String::new())))
             .collect();
+        return ([0.0; 4], windows);
     };
-    let between = Spacing {
-        all_around: false,
-        between: s.settings.spacing(&m.id).sides(1.0)[4] as u32,
-        ..Default::default()
-    };
-    let work = m.work;
+    let (work, scale) = (m.work, m.scale());
+    let area = layout.area(work, scale);
+    let part = |v: i32, of: i32| v as f32 / of.max(1) as f32;
+    let (work_w, work_h) = (work.right - work.left, work.bottom - work.top);
+    let insets = [
+        part(area.left - work.left, work_w),
+        part(area.top - work.top, work_h),
+        part(work.right - area.right, work_w),
+        part(work.bottom - area.bottom, work_h),
+    ];
     let (w, h) = (
-        f64::from((work.right - work.left).max(1)),
-        f64::from((work.bottom - work.top).max(1)),
+        f64::from((area.right - area.left).max(1)),
+        f64::from((area.bottom - area.top).max(1)),
     );
-    layout
-        .windows(work, &between, m.scale())
+    let windows = layout
+        .windows(work, scale)
         .into_iter()
         .map(|r| {
-            r.map(|r| Frac {
-                x: f64::from(r.left - work.left) / w,
-                y: f64::from(r.top - work.top) / h,
-                w: f64::from(r.right - r.left) / w,
-                h: f64::from(r.bottom - r.top) / h,
+            r.map(|r| {
+                let frac = Frac {
+                    x: f64::from(r.left - area.left) / w,
+                    y: f64::from(r.top - area.top) / h,
+                    w: f64::from(r.right - r.left) / w,
+                    h: f64::from(r.bottom - r.top) / h,
+                };
+                (frac, format!("{} × {}", r.right - r.left, r.bottom - r.top))
             })
         })
-        .collect()
+        .collect();
+    (insets, windows)
 }
 
 fn show_layouts(ui: &SettingsWindow, s: &mut State) {
@@ -2031,13 +2000,13 @@ fn show_layout_list(ui: &SettingsWindow, s: &State) {
 fn show_editor(ui: &SettingsWindow, s: &mut State) {
     let layout = s.selected();
     let (zones, dividers) = layout.fractions();
-    let windows = window_fracs(&layout, s);
+    let (insets, windows) = editor_windows(&layout, s);
     let zone_views = zones
         .iter()
         .zip(&windows)
         .enumerate()
-        .map(|(i, (z, w))| {
-            let w = w.unwrap_or(*z);
+        .map(|(i, (z, window))| {
+            let (w, size) = window.clone().unwrap_or((*z, String::new()));
             ZoneView {
                 x: z.x as f32,
                 y: z.y as f32,
@@ -2050,6 +2019,7 @@ fn show_editor(ui: &SettingsWindow, s: &mut State) {
                 wy: w.y as f32,
                 ww: w.w as f32,
                 wh: w.h as f32,
+                size: size.into(),
             }
         })
         .collect();
@@ -2076,10 +2046,16 @@ fn show_editor(ui: &SettingsWindow, s: &mut State) {
     ui.set_zone_empty(selected.is_some_and(|z| !usable[z]));
     ui.set_zone_can_empty(selected.is_some_and(others));
     ui.set_zone_can_remove(selected.is_some_and(|z| usable.len() > 1 && (!usable[z] || others(z))));
-    let space = selected
-        .and_then(|z| layout.zone(z).map(|p| p.space))
-        .unwrap_or_default();
-    ui.set_zone_spacing(spacing_view(&space));
+    let space = match selected {
+        Some(z) => layout.zone(z).map(|p| p.space).unwrap_or_default(),
+        None => layout.spacing,
+    };
+    ui.set_editor_space(spacing_view(&space));
+    let [left, top, right, bottom] = insets;
+    ui.set_inset_left(left);
+    ui.set_inset_top(top);
+    ui.set_inset_right(right);
+    ui.set_inset_bottom(bottom);
 }
 
 fn show_general(ui: &SettingsWindow) {

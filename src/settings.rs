@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use windows::Win32::Foundation::RECT;
-
 use crate::layout::{self, Layout, Spacing};
-use crate::monitors::Monitor;
 
 /// The snap bar's layouts until the user changes them.
 const DEFAULT_FAVORITES: [&str; 4] = ["columns-2", "wide-center", "columns-4", "grid-2x2"];
@@ -27,8 +24,24 @@ pub struct Settings {
     /// Per-monitor settings, by monitor id.
     pub monitors: BTreeMap<String, MonitorSettings>,
     pub presets: Vec<Preset>,
-    /// Space around windows, on every monitor without its own.
+    /// What is set on built-in layouts, by layout id: their lines and zones are fixed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub builtin_layouts: BTreeMap<String, BuiltinSettings>,
+}
+
+/// What can be set on a built-in layout: its spacing, and its zones' settings by zone number.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuiltinSettings {
     pub spacing: Spacing,
+    pub zones: BTreeMap<usize, ZoneSettings>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoneSettings {
+    pub empty: bool,
+    pub space: Spacing,
 }
 
 impl Default for Settings {
@@ -38,7 +51,7 @@ impl Default for Settings {
             favorites: default_favorites(),
             monitors: BTreeMap::new(),
             presets: Vec::new(),
-            spacing: Spacing::default(),
+            builtin_layouts: BTreeMap::new(),
         }
     }
 }
@@ -162,9 +175,6 @@ pub struct MonitorSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_favorites: Option<bool>,
     pub snap_bar: bool,
-    /// Whether this monitor uses its own spacing instead of the common one.
-    pub own_spacing: bool,
-    pub spacing: Spacing,
 }
 
 impl Default for MonitorSettings {
@@ -174,8 +184,6 @@ impl Default for MonitorSettings {
             favorites: default_favorites(),
             own_favorites: None,
             snap_bar: true,
-            own_spacing: false,
-            spacing: Spacing::default(),
         }
     }
 }
@@ -382,11 +390,47 @@ impl Settings {
         Ok(())
     }
 
-    /// Built-in layouts first, then the user's.
+    /// Built-in layouts first, with what is set on them, then the user's.
     pub fn all_layouts(&self) -> Vec<Layout> {
         let mut all = layout::builtins();
+        for l in &mut all {
+            let Some(set) = self.builtin_layouts.get(&l.id) else {
+                continue;
+            };
+            l.spacing = set.spacing;
+            for (&n, z) in &set.zones {
+                if let Some(part) = n.checked_sub(1).and_then(|i| l.zone_mut(i)) {
+                    part.empty = z.empty;
+                    part.space = z.space;
+                }
+            }
+        }
         all.extend(self.layouts.iter().cloned());
         all
+    }
+
+    /// Keeps what is set on a built-in layout: its spacing and its zones' settings.
+    pub fn set_builtin(&mut self, l: &Layout) {
+        let zones = (0..l.zone_count())
+            .filter_map(|i| {
+                let part = l.zone(i)?;
+                let set = part.empty || !part.space.is_zero();
+                let zone = ZoneSettings {
+                    empty: part.empty,
+                    space: part.space,
+                };
+                set.then_some((i + 1, zone))
+            })
+            .collect();
+        let set = BuiltinSettings {
+            spacing: l.spacing,
+            zones,
+        };
+        if set.spacing.is_zero() && set.zones.is_empty() {
+            self.builtin_layouts.remove(&l.id);
+        } else {
+            self.builtin_layouts.insert(l.id.clone(), set);
+        }
     }
 
     pub fn layout(&self, id: &str) -> Option<Layout> {
@@ -395,22 +439,6 @@ impl Settings {
 
     pub fn monitor(&self, id: &str) -> MonitorSettings {
         self.monitors.get(id).cloned().unwrap_or_default()
-    }
-
-    /// A monitor's spacing: its own if it has one, the common one otherwise.
-    pub fn spacing(&self, monitor_id: &str) -> Spacing {
-        let monitor = self.monitor(monitor_id);
-        if monitor.own_spacing {
-            monitor.spacing
-        } else {
-            self.spacing
-        }
-    }
-
-    /// Where windows go in each zone of `layout` on `monitor`, with its spacing; None for an
-    /// empty zone.
-    pub fn windows(&self, layout: &Layout, monitor: &Monitor) -> Vec<Option<RECT>> {
-        layout.windows(monitor.work, &self.spacing(&monitor.id), monitor.scale())
     }
 
     /// The snap bar layouts of a monitor that still exist, in order: its own list if it has one,
@@ -642,6 +670,28 @@ mod tests {
         assert_eq!(s.favorites("changed").len(), 2);
         assert!(!s.monitor("untouched").uses_own_favorites());
         assert_eq!(s.favorites, DEFAULT_FAVORITES);
+    }
+
+    #[test]
+    fn built_in_layouts_keep_their_spacing_and_empty_zones() {
+        let path = temp_file("builtin-spacing.json", "");
+        let mut s = Settings::default();
+        let mut wide = s.layout("wide-center").unwrap();
+        wide.spacing = Spacing {
+            all: 16,
+            ..Default::default()
+        };
+        wide.set_empty(0, true);
+        wide.zone_mut(1).unwrap().space.all = 40;
+        s.set_builtin(&wide);
+        assert_eq!(s.layout("wide-center"), Some(wide.clone()));
+        assert_eq!(s.favorites("any")[1], wide, "the snap bar gets them too");
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path), Ok(s.clone()));
+
+        // Back to nothing set: nothing is kept.
+        s.set_builtin(&layout::builtins()[3]);
+        assert!(s.builtin_layouts.is_empty());
     }
 
     #[test]

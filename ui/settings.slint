@@ -2,8 +2,9 @@ import { AboutSlint, Button, CheckBox, GroupBox, HorizontalBox, LineEdit, ListVi
 
 // Rectangles are fractions of the area they are drawn in.
 export struct Zone { x: float, y: float, w: float, h: float, empty: bool }
-// A zone of the layout editor, and where a window goes in it (wx, wy, ww, wh), all in fractions of the layout.
-export struct ZoneView { x: float, y: float, w: float, h: float, number: int, selected: bool, empty: bool, wx: float, wy: float, ww: float, wh: float }
+// A zone of the layout editor, and where a window goes in it (wx, wy, ww, wh), all in fractions of the
+// zones' area; `size` is that window's size in pixels.
+export struct ZoneView { x: float, y: float, w: float, h: float, number: int, selected: bool, empty: bool, wx: float, wy: float, ww: float, wh: float, size: string }
 // Space kept free around windows, in pixels at 100 %: `all` everywhere, or each side on its own.
 export struct SpacingView { all-around: bool, all: int, top: int, right: int, bottom: int, left: int, between: int }
 export struct DividerView { id: int, vertical: bool, at: float, start: float, end: float }
@@ -492,101 +493,127 @@ component LayoutCanvas inherits Rectangle {
     in property <[DividerView]> dividers;
     in property <float> ratio: 16 / 9;
     in property <bool> editable;
+    // The layout's space at the screen edges, in fractions of the monitor's work area.
+    in property <float> inset-left;
+    in property <float> inset-top;
+    in property <float> inset-right;
+    in property <float> inset-bottom;
     callback select-zone(int);
     callback move-divider(int, float, bool);
     callback divider-released();
+    // The monitor's work area; the zones split what the space at its edges leaves.
     canvas := Rectangle {
         width: min(parent.width, parent.height * root.ratio);
         height: self.width / root.ratio;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         border-radius: 8px;
-        background: Palette.alternate-background;
-        // A zone's box; inside it, where its window goes, so the space kept around it shows.
-        // Empty space has no window.
-        for z in root.zones: Rectangle {
-            x: z.x * canvas.width + 3px;
-            y: z.y * canvas.height + 3px;
-            width: max(0px, z.w * canvas.width - 6px);
-            height: max(0px, z.h * canvas.height - 6px);
-            border-radius: 6px;
-            background: z.empty && z.selected ? Palette.selection-background : transparent;
-            border-width: z.selected ? 2px : 1px;
-            border-color: z.selected ? Palette.accent-background : Palette.border;
-            accessible-role: button;
-            accessible-label: z.empty ? @tr("Zone {}: empty space", z.number) : @tr("Zone {}", z.number);
-            accessible-action-default => { root.select-zone(z.number - 1); }
-            if z.empty: Text {
-                text: @tr("Empty");
-                font-size: 14px;
-                color: Palette.alternate-foreground;
-            }
-            if !z.empty: Rectangle {
-                // The box is 3 px inside the zone on each side: a window touching its zone fills the box.
-                x: max(0px, (z.wx - z.x) * canvas.width - 3px);
-                y: max(0px, (z.wy - z.y) * canvas.height - 3px);
-                width: max(0px, parent.width - self.x - max(0px, (z.x + z.w - z.wx - z.ww) * canvas.width - 3px));
-                height: max(0px, parent.height - self.y - max(0px, (z.y + z.h - z.wy - z.wh) * canvas.height - 3px));
+        border-width: 1px;
+        border-color: Palette.border;
+        area := Rectangle {
+            x: root.inset-left * canvas.width;
+            y: root.inset-top * canvas.height;
+            width: canvas.width * (1 - root.inset-left - root.inset-right);
+            height: canvas.height * (1 - root.inset-top - root.inset-bottom);
+            border-radius: 8px;
+            background: Palette.alternate-background;
+            // A zone's box; inside it, where its window goes, so the space kept around it shows.
+            // Empty space has no window.
+            for z in root.zones: Rectangle {
+                x: z.x * area.width + 3px;
+                y: z.y * area.height + 3px;
+                width: max(0px, z.w * area.width - 6px);
+                height: max(0px, z.h * area.height - 6px);
                 border-radius: 6px;
-                background: z.selected ? Palette.accent-background : Palette.control-background;
-                border-width: 1px;
-                border-color: Palette.border;
-                Text {
-                    text: z.number;
-                    font-size: 22px;
-                    font-weight: 600;
-                    color: z.selected ? Palette.accent-foreground : Palette.foreground;
+                background: z.empty && z.selected ? Palette.selection-background : transparent;
+                border-width: z.selected ? 2px : 1px;
+                border-color: z.selected ? Palette.accent-background : Palette.border;
+                accessible-role: button;
+                accessible-label: z.empty ? @tr("Zone {}: empty space", z.number) : @tr("Zone {}", z.number);
+                accessible-action-default => { root.select-zone(z.number - 1); }
+                if z.empty: Text {
+                    text: @tr("Empty");
+                    font-size: 14px;
+                    color: Palette.alternate-foreground;
+                }
+                if !z.empty: Rectangle {
+                    // The box is 3 px inside the zone on each side: a window touching its zone fills the box.
+                    x: max(0px, (z.wx - z.x) * area.width - 3px);
+                    y: max(0px, (z.wy - z.y) * area.height - 3px);
+                    width: max(0px, parent.width - self.x - max(0px, (z.x + z.w - z.wx - z.ww) * area.width - 3px));
+                    height: max(0px, parent.height - self.y - max(0px, (z.y + z.h - z.wy - z.wh) * area.height - 3px));
+                    border-radius: 6px;
+                    background: z.selected ? Palette.accent-background : Palette.control-background;
+                    border-width: 1px;
+                    border-color: Palette.border;
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: z.number;
+                            font-size: 22px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            color: z.selected ? Palette.accent-foreground : Palette.foreground;
+                        }
+                        Text {
+                            text: z.size;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                            color: z.selected ? Palette.accent-foreground : Palette.alternate-foreground;
+                        }
+                    }
+                }
+                TouchArea {
+                    clicked => { root.select-zone(z.number - 1); }
                 }
             }
-            TouchArea {
-                clicked => { root.select-zone(z.number - 1); }
-            }
-        }
-        for d in root.dividers: TouchArea {
-            property <length> grab: 12px;
-            property <bool> free;
-            // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
-            x: d.vertical ? d.at * canvas.width - self.grab / 2 : d.start * canvas.width + self.grab / 2;
-            y: d.vertical ? d.start * canvas.height + self.grab / 2 : d.at * canvas.height - self.grab / 2;
-            width: d.vertical ? self.grab : max(0px, (d.end - d.start) * canvas.width - self.grab);
-            height: d.vertical ? max(0px, (d.end - d.start) * canvas.height - self.grab) : self.grab;
-            enabled: root.editable;
-            mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
-            // Keyboard and screen reader users move lines by 1 % steps.
-            accessible-role: slider;
-            accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
-            accessible-value: round(d.at * 100) + "%";
-            accessible-enabled: root.editable;
-            accessible-action-increment => {
-                root.move-divider(d.id, d.at + 0.01, true);
-                root.divider-released();
-            }
-            accessible-action-decrement => {
-                root.move-divider(d.id, d.at - 0.01, true);
-                root.divider-released();
-            }
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    self.free = e.modifiers.alt;
-                } else if (e.kind == PointerEventKind.up) {
+            for d in root.dividers: TouchArea {
+                property <length> grab: 12px;
+                property <bool> free;
+                // Shortened by the grab size at both ends, so where lines cross, the crossing line wins.
+                x: d.vertical ? d.at * area.width - self.grab / 2 : d.start * area.width + self.grab / 2;
+                y: d.vertical ? d.start * area.height + self.grab / 2 : d.at * area.height - self.grab / 2;
+                width: d.vertical ? self.grab : max(0px, (d.end - d.start) * area.width - self.grab);
+                height: d.vertical ? max(0px, (d.end - d.start) * area.height - self.grab) : self.grab;
+                enabled: root.editable;
+                mouse-cursor: d.vertical ? MouseCursor.ew-resize : MouseCursor.ns-resize;
+                // Keyboard and screen reader users move lines by 1 % steps.
+                accessible-role: slider;
+                accessible-label: d.vertical ? @tr("Line between columns") : @tr("Line between rows");
+                accessible-value: round(d.at * 100) + "%";
+                accessible-enabled: root.editable;
+                accessible-action-increment => {
+                    root.move-divider(d.id, d.at + 0.01, true);
                     root.divider-released();
                 }
-            }
-            moved => {
-                if (self.pressed) {
-                    // Keep the line where it was grabbed, relative to the cursor.
-                    root.move-divider(d.id, d.vertical
-                        ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / canvas.width
-                        : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / canvas.height, self.free);
+                accessible-action-decrement => {
+                    root.move-divider(d.id, d.at - 0.01, true);
+                    root.divider-released();
                 }
-            }
-            Rectangle {
-                x: d.vertical ? (parent.width - self.width) / 2 : 0;
-                y: d.vertical ? 0 : (parent.height - self.height) / 2;
-                width: d.vertical ? 4px : parent.width;
-                height: d.vertical ? parent.height : 4px;
-                border-radius: 2px;
-                background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        self.free = e.modifiers.alt;
+                    } else if (e.kind == PointerEventKind.up) {
+                        root.divider-released();
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        // Keep the line where it was grabbed, relative to the cursor.
+                        root.move-divider(d.id, d.vertical
+                            ? (self.x + self.mouse-x - self.pressed-x + self.grab / 2) / area.width
+                            : (self.y + self.mouse-y - self.pressed-y + self.grab / 2) / area.height, self.free);
+                    }
+                }
+                Rectangle {
+                    x: d.vertical ? (parent.width - self.width) / 2 : 0;
+                    y: d.vertical ? 0 : (parent.height - self.height) / 2;
+                    width: d.vertical ? 4px : parent.width;
+                    height: d.vertical ? parent.height : 4px;
+                    border-radius: 2px;
+                    background: parent.pressed || parent.has-hover ? Palette.accent-background : transparent;
+                }
             }
         }
     }
@@ -594,8 +621,9 @@ component LayoutCanvas inherits Rectangle {
 
 // What can be done to the selected zone of a layout.
 component ZoneTools inherits HorizontalLayout {
-    // A zone is selected, and the layout can change.
+    // A zone is selected; `shape`: the layout's lines and zones can change, unlike a built-in one's.
     in property <bool> enabled;
+    in property <bool> shape: true;
     in property <bool> can-remove;
     // The selected zone is empty space, and whether it can become so: the last zone for windows cannot.
     in property <bool> empty;
@@ -607,12 +635,12 @@ component ZoneTools inherits HorizontalLayout {
     alignment: start;
     Button {
         text: @tr("Split into columns");
-        enabled: root.enabled;
+        enabled: root.enabled && root.shape;
         clicked => { root.split(true); }
     }
     Button {
         text: @tr("Split into rows");
-        enabled: root.enabled;
+        enabled: root.enabled && root.shape;
         clicked => { root.split(false); }
     }
     Button {
@@ -622,7 +650,7 @@ component ZoneTools inherits HorizontalLayout {
     }
     Button {
         text: @tr("Remove zone");
-        enabled: root.enabled && root.can-remove;
+        enabled: root.enabled && root.shape && root.can-remove;
         clicked => { root.remove(); }
     }
 }
@@ -1148,18 +1176,12 @@ export component SettingsWindow inherits Window {
     in property <float> thumb-ratio: 16 / 9;
     in-out property <bool> monitor-snap-bar;
     in-out property <bool> monitor-own-favorites;
-    in-out property <bool> monitor-own-spacing;
-    in property <SpacingView> monitor-spacing;
     in property <[LayoutItem]> favorites;
     // Every layout, for the "Add layouts" list: those already in the snap bar are chosen.
     in property <[GridGroup]> snap-groups;
     callback select-monitor(int);
     callback set-snap-bar(bool);
     callback set-own-favorites(bool);
-    callback set-own-spacing(bool);
-    callback spacing-all-around(bool);
-    callback edit-spacing(string, int);
-    callback spacing-done();
     // From one place in the list to another.
     callback move-favorite(int, int);
     callback remove-favorite(int);
@@ -1175,11 +1197,17 @@ export component SettingsWindow inherits Window {
     in property <[ZoneView]> editor-zones;
     in property <[DividerView]> editor-dividers;
     in property <int> selected-zone: -1;
-    // The selected zone: whether it is empty space, can become so or be removed, and its own space.
+    // The selected zone: whether it is empty space, can become so or be removed.
     in property <bool> zone-empty;
     in property <bool> zone-can-empty;
     in property <bool> zone-can-remove;
-    in property <SpacingView> zone-spacing;
+    // The space the panel edits: the selected zone's, or the layout's when no zone is selected.
+    in property <SpacingView> editor-space;
+    // The layout's space at the screen edges, in fractions of the work area the editor draws.
+    in property <float> inset-left;
+    in property <float> inset-top;
+    in property <float> inset-right;
+    in property <float> inset-bottom;
     callback select-layout(int);
     callback rename-layout(string);
     callback select-zone(int);
@@ -1188,9 +1216,9 @@ export component SettingsWindow inherits Window {
     callback split-zone(bool);
     callback remove-zone();
     callback set-zone-empty(bool);
-    callback zone-spacing-all-around(bool);
-    callback edit-zone-spacing(string, int);
-    callback zone-spacing-done();
+    callback space-all-around(bool);
+    callback edit-space(string, int);
+    callback space-done();
     callback duplicate-layout();
     callback delete-layout();
     // A new layout being made: the editor shows it until it is created or cancelled.
@@ -1432,10 +1460,10 @@ export component SettingsWindow inherits Window {
                         VerticalBox {
                             horizontal-stretch: 1;
                             Title { text: @tr("Your monitors"); }
-                            Hint { text: @tr("Arranged as in Windows. Select one to set its snap bar and the space around its windows."); }
+                            Hint { text: @tr("Arranged as in Windows. Select one to set its snap bar."); }
                             arrangement := Rectangle {
                                 vertical-stretch: 1;
-                                min-height: 100px;
+                                min-height: 200px;
                                 area := Rectangle {
                                     width: min(parent.width, parent.height * root.arrangement-ratio);
                                     height: self.width / root.arrangement-ratio;
@@ -1472,22 +1500,6 @@ export component SettingsWindow inherits Window {
                                         }
                                     }
                                 }
-                            }
-                            Text {
-                                text: @tr("Space around windows");
-                                font-weight: 600;
-                            }
-                            Hint { text: @tr("Kept free by every layout, preset and command, in pixels at 100 % display scale."); }
-                            CheckBox {
-                                text: @tr("Use its own spacing on this monitor");
-                                checked <=> root.monitor-own-spacing;
-                                toggled => { root.set-own-spacing(self.checked); }
-                            }
-                            SpacingEditor {
-                                value: root.monitor-spacing;
-                                all-around(all) => { root.spacing-all-around(all); }
-                                edited(side, v) => { root.edit-spacing(side, v); }
-                                done => { root.spacing-done(); }
                             }
                         }
                         favorites-column := VerticalBox {
@@ -1660,7 +1672,7 @@ export component SettingsWindow inherits Window {
                             }
                             Hint {
                                 text: root.layout-builtin
-                                    ? @tr("Built-in layouts cannot be changed. Duplicate this one to edit a copy.")
+                                    ? @tr("The lines and zones of a built-in layout cannot be changed: duplicate it to edit a copy. Its space around windows and its empty zones can be set below.")
                                     : @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split it, remove it, make it empty space or give it space of its own. Command line id: {}", root.layout-id);
                             }
                             LayoutCanvas {
@@ -1670,12 +1682,17 @@ export component SettingsWindow inherits Window {
                                 dividers: root.editor-dividers;
                                 ratio: root.monitor-ratio;
                                 editable: !root.layout-builtin;
+                                inset-left: root.inset-left;
+                                inset-top: root.inset-top;
+                                inset-right: root.inset-right;
+                                inset-bottom: root.inset-bottom;
                                 select-zone(z) => { root.select-zone(z); }
                                 move-divider(id, at, free) => { root.move-divider(id, at, free); }
                                 divider-released => { root.divider-released(); }
                             }
                             ZoneTools {
-                                enabled: !root.layout-builtin && root.selected-zone >= 0;
+                                enabled: root.selected-zone >= 0;
+                                shape: !root.layout-builtin;
                                 can-remove: root.zone-can-remove;
                                 empty: root.zone-empty;
                                 can-empty: root.zone-can-empty;
@@ -1683,20 +1700,35 @@ export component SettingsWindow inherits Window {
                                 remove => { root.remove-zone(); }
                                 set-empty(empty) => { root.set-zone-empty(empty); }
                             }
-                            if !root.layout-builtin && root.selected-zone >= 0 && !root.zone-empty: VerticalLayout {
+                            // One panel: the space of the whole layout, or of the selected zone.
+                            VerticalLayout {
                                 spacing: 6px;
                                 padding-top: 6px;
-                                Text {
-                                    text: @tr("Space around zone {}, on top of the monitor's", root.selected-zone + 1);
-                                    font-weight: 600;
-                                    wrap: word-wrap;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.selected-zone < 0
+                                            ? @tr("Space around the windows of this layout")
+                                            : @tr("Space around zone {}, on top of the layout's", root.selected-zone + 1);
+                                        font-weight: 600;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    if root.selected-zone >= 0: Button {
+                                        text: @tr("Whole layout");
+                                        clicked => { root.select-zone(-1); }
+                                    }
                                 }
-                                SpacingEditor {
-                                    zone: true;
-                                    value: root.zone-spacing;
-                                    all-around(all) => { root.zone-spacing-all-around(all); }
-                                    edited(side, v) => { root.edit-zone-spacing(side, v); }
-                                    done => { root.zone-spacing-done(); }
+                                if root.selected-zone >= 0 && root.zone-empty: Hint {
+                                    text: @tr("No window goes to empty space.");
+                                }
+                                if root.selected-zone < 0 || !root.zone-empty: SpacingEditor {
+                                    zone: root.selected-zone >= 0;
+                                    value: root.editor-space;
+                                    all-around(all) => { root.space-all-around(all); }
+                                    edited(side, v) => { root.edit-space(side, v); }
+                                    done => { root.space-done(); }
                                 }
                             }
                         }
@@ -2819,7 +2851,6 @@ export component SettingsWindow inherits Window {
                                 Bullet { text: @tr("In Monitors, add, remove and reorder the layouts of the snap bar."); }
                                 Bullet { text: @tr("All monitors share them. Tick \"Use its own layouts on this monitor\" to give one a list of its own."); }
                                 Bullet { text: @tr("A monitor's snap bar can also be turned off."); }
-                                Bullet { text: @tr("Under the monitors, keep space free around windows: the same all around, or each screen edge on its own and the space between windows."); }
                             }
                             HelpCard {
                                 number: 3;
@@ -2827,8 +2858,8 @@ export component SettingsWindow inherits Window {
                                 Bullet { text: @tr("In Layouts, click New layout: choose how many columns and rows, shape the grid, then create it. To start from another layout, duplicate it from its menu."); }
                                 Bullet { text: @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab one to place it freely."); }
                                 Bullet { text: @tr("Select a zone to split it into columns or rows, or to remove it."); }
-                                Bullet { text: @tr("Make a zone empty space to keep it free: no window goes there, and the snap bar does not offer it. Or give a zone space of its own around its windows."); }
-                                Bullet { text: @tr("Built-in layouts cannot be changed. Every change is saved at once."); }
+                                Bullet { text: @tr("Each layout keeps its own space around windows, in pixels at 100 % display scale: the same all around, or each screen edge and the space between windows on their own. Select a zone to give it space of its own, or to make it empty space: no window goes there, and the snap bar does not offer it. This works on built-in layouts too."); }
+                                Bullet { text: @tr("The lines and zones of built-in layouts cannot be changed. Every change is saved at once."); }
                             }
                             HelpCard {
                                 number: 4;

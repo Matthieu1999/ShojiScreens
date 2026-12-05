@@ -48,7 +48,7 @@ struct Shown {
     scale: f64,
     rect: RECT,
     layouts: Vec<Layout>,
-    /// Where a window goes in each zone of each layout, with the monitor's spacing.
+    /// Where a window goes in each zone of each layout, with its spacing.
     windows: Vec<Vec<Option<RECT>>>,
     thumbs: Vec<RECT>,
     hover: Option<(usize, usize)>,
@@ -130,7 +130,7 @@ impl SnapBar {
         let (rect, thumbs) = geometry(layouts.len(), monitor.area, monitor.work, scale);
         let windows = layouts
             .iter()
-            .map(|l| settings.windows(l, monitor))
+            .map(|l| l.windows(monitor.work, scale))
             .collect();
         self.shown = Some(Shown {
             monitor: monitor.clone(),
