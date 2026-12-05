@@ -1080,6 +1080,7 @@ export component SettingsWindow inherits Window {
     callback check-updates();
     callback install-update();
     callback open-release-page();
+    callback open-discord();
 
     // Presets. Monitors are indices in `preset-monitors`; zones are numbers, from 1.
     in property <[PresetItem]> preset-items;
@@ -2571,6 +2572,14 @@ export component SettingsWindow inherits Window {
                                             text: @tr("Download and install version {}", root.update-version);
                                             primary: true;
                                             clicked => { root.install-update(); }
+                                        }
+                                    }
+                                    SettingRow {
+                                        title: "Discord";
+                                        description: @tr("New versions are announced there, and you can post bugs and ideas.");
+                                        Button {
+                                            text: @tr("Join the Discord server");
+                                            clicked => { root.open-discord(); }
                                         }
                                     }
                                 }

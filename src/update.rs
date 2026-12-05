@@ -139,6 +139,14 @@ pub fn open_page(release: &Release) -> Result<(), String> {
     open(&HSTRING::from(release.page.as_str())).map_err(|_| "cannot open the release page".into())
 }
 
+/// The invite to the OliMatthDev Discord server, where new versions are announced.
+const DISCORD: &str = "https://discord.gg/UGNhaHZfGu";
+
+/// Opens the Discord server's invite in the browser.
+pub fn open_discord() -> Result<(), String> {
+    open(&HSTRING::from(DISCORD)).map_err(|_| "cannot open the Discord invite".into())
+}
+
 fn open(target: &HSTRING) -> Result<(), ()> {
     let result = unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
     // ShellExecute reports success with a value above 32.
