@@ -152,7 +152,7 @@ Each milestone ends with something usable, and each item is one pull request or 
   signature is offered as a page to open, not installed.
 - Security review of 0.4: its findings are fixed in 0.4.1 (pull request #23).
 
-### M6b: Spacing and empty space (0.9, from user feedback, 2026-12-05)
+### M6b: Spacing and empty space (0.8, from user feedback, 2026-12-05)
 
 - Each layout keeps space free around windows: one value all around, or each screen edge and the
   space between windows on their own. Set under the layout editor, built-in layouts included.
