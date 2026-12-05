@@ -12,6 +12,7 @@ use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::BOOL;
 
 #[derive(Clone, Debug)]
@@ -70,6 +71,15 @@ pub fn all() -> Vec<Monitor> {
         }
     }
     monitors
+}
+
+impl Monitor {
+    /// The display scale Windows applies on this monitor: 1.5 at 150 %.
+    pub fn scale(&self) -> f64 {
+        let (mut x, mut y) = (96, 96);
+        let _ = unsafe { GetDpiForMonitor(self.handle, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+        f64::from(x) / 96.0
+    }
 }
 
 pub fn by_handle(handle: HMONITOR) -> Option<Monitor> {

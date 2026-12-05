@@ -8,11 +8,10 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
-    DeleteObject, EndPaint, FillRect, GetStockObject, HDC, InvalidateRect, NULL_PEN, PAINTSTRUCT,
-    RoundRect, SRCCOPY, SelectObject,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
+    DeleteDC, DeleteObject, EndPaint, FillRect, GetStockObject, HDC, InvalidateRect, NULL_BRUSH,
+    NULL_PEN, PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY, SelectObject,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, HWND_TOPMOST, LWA_ALPHA, RegisterClassW,
     SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
@@ -26,9 +25,10 @@ use crate::monitors::Monitor;
 use crate::settings::Settings;
 use crate::system::{self, Colors};
 
-/// What the bar and the preview paint, in client coordinates.
+/// What the bar and the preview paint, in client coordinates: each zone of each thumbnail,
+/// and whether it takes windows.
 struct View {
-    thumbs: Vec<Vec<RECT>>,
+    thumbs: Vec<Vec<(RECT, bool)>>,
     hover: Option<(usize, usize)>,
     colors: Colors,
 }
@@ -48,6 +48,8 @@ struct Shown {
     scale: f64,
     rect: RECT,
     layouts: Vec<Layout>,
+    /// Where a window goes in each zone of each layout, with its spacing.
+    windows: Vec<Vec<Option<RECT>>>,
     thumbs: Vec<RECT>,
     hover: Option<(usize, usize)>,
 }
@@ -117,7 +119,7 @@ impl SnapBar {
             }
             self.hide();
         }
-        let scale = scale(monitor);
+        let scale = monitor.scale();
         if !near_top(cursor, monitor, scale) || !settings.monitor(&monitor.id).snap_bar {
             return;
         }
@@ -126,11 +128,16 @@ impl SnapBar {
             return;
         }
         let (rect, thumbs) = geometry(layouts.len(), monitor.area, monitor.work, scale);
+        let windows = layouts
+            .iter()
+            .map(|l| l.windows(monitor.work, scale))
+            .collect();
         self.shown = Some(Shown {
             monitor: monitor.clone(),
             scale,
             rect,
             layouts,
+            windows,
             thumbs,
             hover: None,
         });
@@ -148,11 +155,11 @@ impl SnapBar {
         self.refresh();
     }
 
-    /// The zone under the cursor, in screen coordinates.
+    /// Where the window goes for the zone under the cursor, in screen coordinates.
     pub fn target(&self) -> Option<RECT> {
         let s = self.shown.as_ref()?;
         let (l, z) = s.hover?;
-        s.layouts[l].zones(s.monitor.work).get(z).copied()
+        *s.windows.get(l)?.get(z)?
     }
 
     pub fn hide(&mut self) {
@@ -176,11 +183,15 @@ impl SnapBar {
             .map(|(l, t)| {
                 l.zones(*t)
                     .into_iter()
-                    .map(|z| RECT {
-                        left: z.left - dx + inset,
-                        top: z.top - dy + inset,
-                        right: z.right - dx - inset,
-                        bottom: z.bottom - dy - inset,
+                    .zip(l.usable())
+                    .map(|(z, usable)| {
+                        let r = RECT {
+                            left: z.left - dx + inset,
+                            top: z.top - dy + inset,
+                            right: z.right - dx - inset,
+                            bottom: z.bottom - dy - inset,
+                        };
+                        (r, usable)
                     })
                     .collect()
             })
@@ -225,23 +236,18 @@ impl SnapBar {
     }
 }
 
+/// The zone under the cursor, unless it is empty space.
 fn hit(s: &Shown, cursor: POINT) -> Option<(usize, usize)> {
     let l = s.thumbs.iter().position(|t| inside(*t, cursor))?;
     let z = s.layouts[l]
         .zones(s.thumbs[l])
         .iter()
         .position(|z| inside(*z, cursor))?;
-    Some((l, z))
+    s.windows[l][z].map(|_| (l, z))
 }
 
 fn near_top(cursor: POINT, monitor: &Monitor, scale: f64) -> bool {
     cursor.y < monitor.area.top + px(24.0, scale)
-}
-
-fn scale(monitor: &Monitor) -> f64 {
-    let (mut x, mut y) = (96, 96);
-    let _ = unsafe { GetDpiForMonitor(monitor.handle, MDT_EFFECTIVE_DPI, &mut x, &mut y) };
-    f64::from(x) / 96.0
 }
 
 fn px(v: f64, scale: f64) -> i32 {
@@ -335,7 +341,7 @@ fn on_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, preview: boo
 /// The preview is a plain accent rectangle; the bar draws its thumbnails.
 /// Double-buffered, so the bar never flickers while the hovered zone changes.
 fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
-    let thumbs: &[Vec<RECT>] = if preview { &[] } else { &view.thumbs };
+    let thumbs: &[Vec<(RECT, bool)>] = if preview { &[] } else { &view.thumbs };
     unsafe {
         let mem = CreateCompatibleDC(Some(hdc));
         let bitmap = CreateCompatibleBitmap(hdc, client.right, client.bottom);
@@ -355,8 +361,18 @@ fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
         );
         let old_pen = SelectObject(mem, GetStockObject(NULL_PEN));
         let radius = 8;
+        // Empty space is only outlined: no window goes there.
+        let outline = CreatePen(PS_SOLID, 1, view.colors.zone);
         for (l, zones) in thumbs.iter().enumerate() {
-            for (z, r) in zones.iter().enumerate() {
+            for (z, (r, usable)) in zones.iter().enumerate() {
+                if !usable {
+                    SelectObject(mem, outline.into());
+                    let old_brush = SelectObject(mem, GetStockObject(NULL_BRUSH));
+                    let _ = RoundRect(mem, r.left, r.top, r.right, r.bottom, radius, radius);
+                    SelectObject(mem, old_brush);
+                    SelectObject(mem, GetStockObject(NULL_PEN));
+                    continue;
+                }
                 let color = if view.hover == Some((l, z)) {
                     view.colors.accent
                 } else {
@@ -370,6 +386,7 @@ fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
             }
         }
         SelectObject(mem, old_pen);
+        let _ = DeleteObject(outline.into());
         let _ = BitBlt(
             hdc,
             0,

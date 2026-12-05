@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{self, Layout};
+use crate::layout::{self, Layout, Spacing};
 
 /// The snap bar's layouts until the user changes them.
 const DEFAULT_FAVORITES: [&str; 4] = ["columns-2", "wide-center", "columns-4", "grid-2x2"];
@@ -24,6 +24,24 @@ pub struct Settings {
     /// Per-monitor settings, by monitor id.
     pub monitors: BTreeMap<String, MonitorSettings>,
     pub presets: Vec<Preset>,
+    /// What is set on built-in layouts, by layout id: their lines and zones are fixed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub builtin_layouts: BTreeMap<String, BuiltinSettings>,
+}
+
+/// What can be set on a built-in layout: its spacing, and its zones' settings by zone number.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BuiltinSettings {
+    pub spacing: Spacing,
+    pub zones: BTreeMap<usize, ZoneSettings>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ZoneSettings {
+    pub empty: bool,
+    pub space: Spacing,
 }
 
 impl Default for Settings {
@@ -33,6 +51,7 @@ impl Default for Settings {
             favorites: default_favorites(),
             monitors: BTreeMap::new(),
             presets: Vec::new(),
+            builtin_layouts: BTreeMap::new(),
         }
     }
 }
@@ -134,11 +153,12 @@ impl Preset {
 }
 
 impl PresetMonitor {
-    /// The apps placed with a layout of `zone_count` zones: the others are kept aside.
-    pub fn placed(&self, zone_count: usize) -> impl Iterator<Item = (usize, &Slot)> {
+    /// The apps placed with a layout whose zones take windows or not, as `Layout::usable`
+    /// says: the others are kept aside.
+    pub fn placed<'a>(&'a self, usable: &[bool]) -> impl Iterator<Item = (usize, &'a Slot)> {
         self.zones
             .iter()
-            .filter(move |(z, _)| (1..=zone_count).contains(*z))
+            .filter(move |(z, _)| usable.get(*z - 1) == Some(&true))
             .map(|(z, s)| (*z, s))
     }
 }
@@ -265,8 +285,8 @@ impl Settings {
             .values()
             .filter(|m| m.used)
             .map(|m| {
-                let zones = self.layout(&m.layout).map_or(0, |l| l.zone_count());
-                m.placed(zones).count()
+                let usable = self.layout(&m.layout).map_or_else(Vec::new, |l| l.usable());
+                m.placed(&usable).count()
             })
             .sum()
     }
@@ -370,11 +390,47 @@ impl Settings {
         Ok(())
     }
 
-    /// Built-in layouts first, then the user's.
+    /// Built-in layouts first, with what is set on them, then the user's.
     pub fn all_layouts(&self) -> Vec<Layout> {
         let mut all = layout::builtins();
+        for l in &mut all {
+            let Some(set) = self.builtin_layouts.get(&l.id) else {
+                continue;
+            };
+            l.spacing = set.spacing;
+            for (&n, z) in &set.zones {
+                if let Some(part) = n.checked_sub(1).and_then(|i| l.zone_mut(i)) {
+                    part.empty = z.empty;
+                    part.space = z.space;
+                }
+            }
+        }
         all.extend(self.layouts.iter().cloned());
         all
+    }
+
+    /// Keeps what is set on a built-in layout: its spacing and its zones' settings.
+    pub fn set_builtin(&mut self, l: &Layout) {
+        let zones = (0..l.zone_count())
+            .filter_map(|i| {
+                let part = l.zone(i)?;
+                let set = part.empty || !part.space.is_zero();
+                let zone = ZoneSettings {
+                    empty: part.empty,
+                    space: part.space,
+                };
+                set.then_some((i + 1, zone))
+            })
+            .collect();
+        let set = BuiltinSettings {
+            spacing: l.spacing,
+            zones,
+        };
+        if set.spacing.is_zero() && set.zones.is_empty() {
+            self.builtin_layouts.remove(&l.id);
+        } else {
+            self.builtin_layouts.insert(l.id.clone(), set);
+        }
     }
 
     pub fn layout(&self, id: &str) -> Option<Layout> {
@@ -385,7 +441,6 @@ impl Settings {
         self.monitors.get(id).cloned().unwrap_or_default()
     }
 
-    /// The favorite layouts of a monitor that still exist, in order.
     /// The snap bar layouts of a monitor that still exist, in order: its own list if it has one,
     /// the common list otherwise.
     pub fn favorites(&self, monitor_id: &str) -> Vec<Layout> {
@@ -615,6 +670,28 @@ mod tests {
         assert_eq!(s.favorites("changed").len(), 2);
         assert!(!s.monitor("untouched").uses_own_favorites());
         assert_eq!(s.favorites, DEFAULT_FAVORITES);
+    }
+
+    #[test]
+    fn built_in_layouts_keep_their_spacing_and_empty_zones() {
+        let path = temp_file("builtin-spacing.json", "");
+        let mut s = Settings::default();
+        let mut wide = s.layout("wide-center").unwrap();
+        wide.spacing = Spacing {
+            all: 16,
+            ..Default::default()
+        };
+        wide.set_empty(0, true);
+        wide.zone_mut(1).unwrap().space.all = 40;
+        s.set_builtin(&wide);
+        assert_eq!(s.layout("wide-center"), Some(wide.clone()));
+        assert_eq!(s.favorites("any")[1], wide, "the snap bar gets them too");
+        s.save_to(&path).unwrap();
+        assert_eq!(Settings::load_from(&path), Ok(s.clone()));
+
+        // Back to nothing set: nothing is kept.
+        s.set_builtin(&layout::builtins()[3]);
+        assert!(s.builtin_layouts.is_empty());
     }
 
     #[test]

@@ -127,7 +127,7 @@ fn snap(layout_id: &str, zone: &str, options: SnapOptions) -> Result<(), String>
         format!("unknown layout '{layout_id}': `shojiscreens list` shows the layouts")
     })?;
     // Checked before anything is launched or moved.
-    layout.zone_rect(zone, Default::default())?;
+    layout.zone_rect(zone, &layout.windows(Default::default(), 1.0))?;
     let (hwnd, launched) = match options.app {
         Some(app) => presets::app_window(app, options.launch)?,
         None => (place::foreground()?, false),
@@ -137,7 +137,7 @@ fn snap(layout_id: &str, zone: &str, options: SnapOptions) -> Result<(), String>
         None => monitors::by_handle(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })
             .ok_or("cannot find the monitor of the window")?,
     };
-    let rect = layout.zone_rect(zone, monitor.work)?;
+    let rect = layout.zone_rect(zone, &layout.windows(monitor.work, monitor.scale()))?;
     place::place(hwnd, rect)?;
     if launched {
         presets::settle(&[(hwnd, rect)]);

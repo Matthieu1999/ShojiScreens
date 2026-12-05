@@ -105,11 +105,11 @@ msgstr "Dupliquer"
 msgid "Delete"
 msgstr "Supprimer"
 
-msgid "Built-in layouts cannot be changed. Duplicate this one to edit a copy."
-msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Dupliquez celle-ci pour en modifier une copie."
+msgid "The lines and zones of a built-in layout cannot be changed: duplicate it to edit a copy. Its space around windows and its empty zones can be set below."
+msgstr "Les lignes et les zones d’une disposition intégrée ne peuvent pas être modifiées : dupliquez-la pour en modifier une copie. Son espace autour des fenêtres et ses zones vides se règlent ci-dessous."
 
-msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split or remove it. Command line id: {}"
-msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement. Sélectionnez une zone pour la diviser ou la supprimer. Identifiant pour la ligne de commande : {}"
+msgid "Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab a line to place it freely. Select a zone to split it, remove it, make it empty space or give it space of its own. Command line id: {}"
+msgstr "Faites glisser une ligne pour redimensionner les zones voisines. Les lignes s’aimantent aux moitiés, tiers et quarts ; maintenez Alt en saisissant une ligne pour la placer librement. Sélectionnez une zone pour la diviser, la supprimer, en faire un espace vide ou lui donner son propre espace. Identifiant pour la ligne de commande : {}"
 
 msgid "Zone {}"
 msgstr "Zone {}"
@@ -249,8 +249,8 @@ msgstr "Tous les écrans les partagent. Cochez « Utiliser des dispositions pro
 msgid "Any tool that starts a program can place windows with these commands."
 msgstr "Tout outil capable de lancer un programme peut placer des fenêtres avec ces commandes."
 
-msgid "Built-in layouts cannot be changed. Every change is saved at once."
-msgstr "Les dispositions intégrées ne peuvent pas être modifiées. Chaque changement est enregistré aussitôt."
+msgid "The lines and zones of built-in layouts cannot be changed. Every change is saved at once."
+msgstr "Les lignes et les zones des dispositions intégrées ne peuvent pas être modifiées. Chaque changement est enregistré aussitôt."
 
 msgid "Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it."
 msgstr "Cliquez sur son icône pour ouvrir ces paramètres. Un clic droit permet d’activer un préréglage, de suspendre ShojiScreens ou de le quitter."
@@ -730,3 +730,54 @@ msgstr "Gardez au moins une application."
 
 msgid "Create the preset"
 msgstr "Créer le préréglage"
+
+msgid "Space around the windows of this layout"
+msgstr "Espace autour des fenêtres de cette disposition"
+
+msgid "All around"
+msgstr "Tout autour"
+
+msgid "Each side"
+msgstr "Chaque côté"
+
+msgid "Around each window"
+msgstr "Autour de chaque fenêtre"
+
+msgid "Top"
+msgstr "Haut"
+
+msgid "Bottom"
+msgstr "Bas"
+
+msgid "Left"
+msgstr "Gauche"
+
+msgid "Right"
+msgstr "Droite"
+
+msgid "Between windows"
+msgstr "Entre les fenêtres"
+
+msgid "{} px"
+msgstr "{} px"
+
+msgid "Zone {}: empty space"
+msgstr "Zone {} : espace vide"
+
+msgid "Make it empty space"
+msgstr "En faire un espace vide"
+
+msgid "Make it a zone again"
+msgstr "En refaire une zone"
+
+msgid "Space around zone {}, on top of the layout's"
+msgstr "Espace autour de la zone {}, en plus de celui de la disposition"
+
+msgid "Each layout keeps its own space around windows, in pixels at 100 % display scale: the same all around, or each screen edge and the space between windows on their own. Select a zone to give it space of its own, or to make it empty space: no window goes there, and the snap bar does not offer it. This works on built-in layouts too."
+msgstr "Chaque disposition garde son propre espace autour des fenêtres, en pixels à une échelle d’affichage de 100 % : le même tout autour, ou chaque bord de l’écran et l’espace entre les fenêtres séparément. Sélectionnez une zone pour lui donner son propre espace, ou pour en faire un espace vide : aucune fenêtre n’y va, et la barre d’ancrage ne la propose pas. Cela marche aussi sur les dispositions intégrées."
+
+msgid "Whole layout"
+msgstr "Toute la disposition"
+
+msgid "No window goes to empty space."
+msgstr "Aucune fenêtre ne va dans un espace vide."
