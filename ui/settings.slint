@@ -35,14 +35,16 @@ export struct DraftMonitor { title: string, x: float, y: float, w: float, h: flo
 // A window the capture found in no zone. `why`: 0 outside the zones, 1 minimized, 2 maximized.
 export struct LooseWindow { name: string, icon: image, why: int }
 
-// A layout drawn small, as in the snap bar.
+// A layout drawn small, as in the snap bar. Numbered, it shows the zone numbers the keyboard
+// shortcuts use.
 component Thumb inherits Rectangle {
     in property <[Zone]> zones;
     in property <float> ratio: 16 / 9;
+    in property <bool> numbered;
     height: self.width / self.ratio;
     border-radius: 4px;
     background: Palette.alternate-background;
-    for z in root.zones: Rectangle {
+    for z[i] in root.zones: Rectangle {
         x: z.x * root.width + 1.5px;
         y: z.y * root.height + 1.5px;
         width: max(0px, z.w * root.width - 3px);
@@ -52,6 +54,124 @@ component Thumb inherits Rectangle {
         background: z.empty ? transparent : Palette.control-background;
         border-width: 1px;
         border-color: Palette.border;
+        if root.numbered && !z.empty && self.width >= 12px: Text {
+            text: i + 1;
+            font-size: 10px;
+            font-weight: 600;
+        }
+    }
+}
+
+// A key to press, as on the keyboard.
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Palette.border;
+    background: Palette.background;
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// What keys do, then the keys: Win + Ctrl + Alt and one more.
+component KeysRow inherits Rectangle {
+    in property <string> label;
+    in property <string> key;
+    accessible-role: text;
+    accessible-label: root.label + ": Win + Ctrl + Alt + " + root.key;
+    HorizontalLayout {
+        spacing: 4px;
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        VerticalLayout {
+            alignment: center;
+            KeyCap { text: "Win"; }
+        }
+        VerticalLayout {
+            alignment: center;
+            KeyCap { text: "Ctrl"; }
+        }
+        VerticalLayout {
+            alignment: center;
+            KeyCap { text: "Alt"; }
+        }
+        VerticalLayout {
+            alignment: center;
+            KeyCap { text: root.key; }
+        }
+    }
+}
+
+// A warning line, in orange.
+component Warning inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 6px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 1px;
+        Image {
+            source: @image-url("icons/warning.svg");
+            width: 14px;
+            height: 14px;
+            colorize: #ffb35c;
+        }
+    }
+    Text {
+        text: root.text;
+        color: #ffb35c;
+        font-size: 12px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+        accessible-role: AccessibleRole.text;
+    }
+}
+
+// A layout to choose in a list: its thumbnail and its name.
+component PickRow inherits Rectangle {
+    in property <LayoutItem> layout;
+    in property <float> ratio;
+    callback clicked();
+    height: 44px;
+    border-radius: 4px;
+    background: root.layout.chosen ? Palette.selection-background : touch.has-hover ? Palette.control-background : transparent;
+    accessible-role: button;
+    accessible-label: root.layout.name;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Thumb {
+                width: 56px;
+                zones: root.layout.zones;
+                ratio: max(root.ratio, 56 / 40);
+            }
+        }
+        Text {
+            text: root.layout.name;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -250,6 +370,7 @@ component ActivationSummary inherits VerticalLayout {
     in property <int> monitors;
     in property <int> start-count;
     in property <string> starts;
+    in property <string> shortcut;
     alignment: center;
     spacing: 2px;
     Text {
@@ -262,6 +383,7 @@ component ActivationSummary inherits VerticalLayout {
             : root.start-count == 1 ? @tr("{} is started if it is closed.", root.starts)
             : @tr("{} are started if they are closed.", root.starts);
     }
+    if root.shortcut != "": Hint { text: @tr("Keyboard shortcut: {}.", root.shortcut); }
 }
 
 // A small caption above a part of a panel, with a line above it when it follows another part.
@@ -1187,6 +1309,17 @@ export component SettingsWindow inherits Window {
     callback remove-favorite(int);
     // Adds a layout to the snap bar, or removes it if it is there: by layout id.
     callback toggle-favorite(string);
+    // The layout keyboard shortcuts use on the selected monitor, numbered, the number of its
+    // last zone a key reaches, and the layouts to choose from instead.
+    in property <LayoutItem> keyboard-layout;
+    in property <int> keyboard-count;
+    in property <[LayoutItem]> keyboard-favorites;
+    in property <[LayoutItem]> keyboard-others;
+    callback set-keyboard-layout(string);
+    property <bool> keyboard-picker;
+    changed selected-monitor => {
+        self.keyboard-picker = false;
+    }
 
     // Layouts
     in property <[LayoutItem]> layouts;
@@ -1242,6 +1375,11 @@ export component SettingsWindow inherits Window {
     callback set-start-with-windows(bool);
     callback set-windows-bar(bool);
     callback restart-explorer();
+    // Win + Ctrl + Alt + 1 to 9 and the arrows, and those another app holds.
+    in-out property <bool> keyboard;
+    in property <string> keys-taken;
+    in property <int> keys-taken-count;
+    callback set-keyboard(bool);
     // 0 not checked, 1 checking, 2 up to date, 3 nothing published yet, 4 available,
     // 5 downloading, 6 installer started, 7 error, 8 available without a signed installer.
     in property <int> update-state;
@@ -1311,6 +1449,20 @@ export component SettingsWindow inherits Window {
     in-out property <int> name-flash;
     callback activate-preset();
     callback copy-preset-command();
+    // "Activate it from": the preset's keyboard shortcut, recorded with the keys held so far
+    // and what came of it; its desktop shortcut; the command copied last.
+    in property <string> preset-shortcut;
+    in property <bool> shortcut-recording;
+    in property <string> shortcut-held;
+    in property <string> shortcut-message;
+    in property <bool> shortcut-message-ok;
+    in property <bool> desktop-shortcut;
+    in property <string> command-copied;
+    callback record-shortcut();
+    callback cancel-shortcut();
+    callback remove-shortcut();
+    callback create-desktop-shortcut();
+    callback remove-desktop-shortcut();
     callback set-monitor-used(int, bool);
     callback show-assigned(int);
     // The panel on the right: 0 the preset, 1 a monitor, 2 a new grid for a monitor, 3 a zone.
@@ -1460,7 +1612,10 @@ export component SettingsWindow inherits Window {
                         VerticalBox {
                             horizontal-stretch: 1;
                             Title { text: @tr("Your monitors"); }
-                            Hint { text: @tr("Arranged as in Windows. Select one to set its snap bar."); }
+                            Hint {
+                                text: root.keyboard ? @tr("Arranged as in Windows. Select one to set its snap bar and the layout its keyboard shortcuts use.")
+                                    : @tr("Arranged as in Windows. Select one to set its snap bar.");
+                            }
                             arrangement := Rectangle {
                                 vertical-stretch: 1;
                                 min-height: 200px;
@@ -1522,6 +1677,84 @@ export component SettingsWindow inherits Window {
                                 text: @tr("Use its own layouts on this monitor");
                                 checked <=> root.monitor-own-favorites;
                                 toggled => { root.set-own-favorites(self.checked); }
+                            }
+                            if root.keyboard: VerticalLayout {
+                                spacing: 6px;
+                                padding-top: 8px;
+                                Text {
+                                    text: @tr("Layout used by keyboard shortcuts");
+                                    font-weight: 600;
+                                }
+                                Rectangle {
+                                    background: Palette.alternate-background;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.border;
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Thumb {
+                                                width: 72px;
+                                                zones: root.keyboard-layout.zones;
+                                                ratio: root.thumb-ratio;
+                                                numbered: true;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text {
+                                                text: root.keyboard-layout.name;
+                                                overflow: elide;
+                                            }
+                                            Hint { text: @tr("Win + Ctrl + Alt + 1 to {}", root.keyboard-count); }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Button {
+                                                text: @tr("Change layout…");
+                                                clicked => { root.keyboard-picker = !root.keyboard-picker; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.keyboard-picker: Rectangle {
+                                    height: min(230px, picker-list.preferred-height + 16px);
+                                    background: Palette.alternate-background;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: Palette.border;
+                                    picker-scroll := ScrollView {
+                                        picker-list := VerticalLayout {
+                                            width: picker-scroll.visible-width;
+                                            padding: 8px;
+                                            spacing: 2px;
+                                            if root.keyboard-favorites.length > 0: Hint { text: @tr("In this monitor's snap bar"); }
+                                            for l in root.keyboard-favorites: PickRow {
+                                                layout: l;
+                                                ratio: root.thumb-ratio;
+                                                clicked => {
+                                                    root.keyboard-picker = false;
+                                                    root.set-keyboard-layout(l.id);
+                                                }
+                                            }
+                                            if root.keyboard-others.length > 0: Hint { text: @tr("Other layouts"); }
+                                            for l in root.keyboard-others: PickRow {
+                                                layout: l;
+                                                ratio: root.thumb-ratio;
+                                                clicked => {
+                                                    root.keyboard-picker = false;
+                                                    root.set-keyboard-layout(l.id);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             HorizontalLayout {
                                 spacing: 8px;
@@ -1901,13 +2134,7 @@ export component SettingsWindow inherits Window {
                                                 monitors: root.preset-used;
                                                 start-count: root.preset-start-count;
                                                 starts: root.preset-starts;
-                                            }
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Button {
-                                                    text: @tr("Copy command");
-                                                    clicked => { root.copy-preset-command(); }
-                                                }
+                                                shortcut: root.preset-shortcut;
                                             }
                                         }
                                         if root.narrow: VerticalLayout {
@@ -1920,19 +2147,13 @@ export component SettingsWindow inherits Window {
                                                     enabled: root.preset-apps > 0;
                                                     clicked => { root.activate-preset(); }
                                                 }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    Button {
-                                                        text: @tr("Copy command");
-                                                        clicked => { root.copy-preset-command(); }
-                                                    }
-                                                }
                                             }
                                             ActivationSummary {
                                                 apps: root.preset-apps;
                                                 monitors: root.preset-used;
                                                 start-count: root.preset-start-count;
                                                 starts: root.preset-starts;
+                                                shortcut: root.preset-shortcut;
                                             }
                                         }
                                     }
@@ -2159,6 +2380,205 @@ export component SettingsWindow inherits Window {
                                                 Button {
                                                     text: @tr("Delete");
                                                     clicked => { root.delete-preset(); }
+                                                }
+                                            }
+                                            // Each way to activate the preset from elsewhere: a
+                                            // caption, its state, its buttons. In a narrow panel
+                                            // the buttons go under the state.
+                                            VerticalLayout {
+                                                vertical-stretch: 0;
+                                                spacing: 10px;
+                                                padding-top: 4px;
+                                                Rectangle {
+                                                    height: 1px;
+                                                    background: Palette.border;
+                                                }
+                                                Text {
+                                                    text: @tr("Activate it from");
+                                                    font-weight: 600;
+                                                }
+                                                VerticalLayout {
+                                                    spacing: 4px;
+                                                    Hint { text: @tr("Keyboard shortcut"); }
+                                                    if root.shortcut-recording: FocusScope {
+                                                        height: 32px;
+                                                        // Read out when it appears. The keys go to
+                                                        // ShojiScreens' own hook, not here.
+                                                        init => { self.focus(); }
+                                                        accessible-role: text;
+                                                        accessible-label: @tr("Keyboard shortcut for {}: press the keys, or Escape to cancel", root.preset-name);
+                                                        Rectangle {
+                                                            border-radius: 4px;
+                                                            border-width: 2px;
+                                                            border-color: Palette.accent-background;
+                                                            background: Palette.background;
+                                                            Text {
+                                                                x: 10px;
+                                                                width: parent.width - 20px;
+                                                                text: root.shortcut-held != "" ? root.shortcut-held : @tr("Press the keys, or Escape to cancel");
+                                                                color: root.shortcut-held != "" ? Palette.foreground : Palette.alternate-foreground;
+                                                                vertical-alignment: center;
+                                                                overflow: elide;
+                                                            }
+                                                        }
+                                                    }
+                                                    if !root.shortcut-recording && !root.narrow: HorizontalLayout {
+                                                        spacing: 8px;
+                                                        Text {
+                                                            text: root.preset-shortcut != "" ? root.preset-shortcut : @tr("None");
+                                                            font-weight: root.preset-shortcut != "" ? 600 : 400;
+                                                            color: root.preset-shortcut != "" ? Palette.foreground : Palette.alternate-foreground;
+                                                            vertical-alignment: center;
+                                                            horizontal-stretch: 1;
+                                                            wrap: word-wrap;
+                                                        }
+                                                        if root.preset-shortcut == "": Button {
+                                                            text: @tr("Set");
+                                                            clicked => { root.record-shortcut(); }
+                                                        }
+                                                        if root.preset-shortcut != "": Button {
+                                                            text: @tr("Change");
+                                                            clicked => { root.record-shortcut(); }
+                                                        }
+                                                        if root.preset-shortcut != "": Button {
+                                                            text: @tr("Remove");
+                                                            accessible-label: @tr("Remove the keyboard shortcut");
+                                                            clicked => { root.remove-shortcut(); }
+                                                        }
+                                                    }
+                                                    if !root.shortcut-recording && root.narrow: VerticalLayout {
+                                                        spacing: 6px;
+                                                        Text {
+                                                            text: root.preset-shortcut != "" ? root.preset-shortcut : @tr("None");
+                                                            font-weight: root.preset-shortcut != "" ? 600 : 400;
+                                                            color: root.preset-shortcut != "" ? Palette.foreground : Palette.alternate-foreground;
+                                                            wrap: word-wrap;
+                                                        }
+                                                        HorizontalLayout {
+                                                            spacing: 8px;
+                                                            alignment: start;
+                                                            if root.preset-shortcut == "": Button {
+                                                                text: @tr("Set");
+                                                                clicked => { root.record-shortcut(); }
+                                                            }
+                                                            if root.preset-shortcut != "": Button {
+                                                                text: @tr("Change");
+                                                                clicked => { root.record-shortcut(); }
+                                                            }
+                                                            if root.preset-shortcut != "": Button {
+                                                                text: @tr("Remove");
+                                                                accessible-label: @tr("Remove the keyboard shortcut");
+                                                                clicked => { root.remove-shortcut(); }
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.shortcut-message != "" && root.shortcut-message-ok: HorizontalLayout {
+                                                        spacing: 6px;
+                                                        VerticalLayout {
+                                                            alignment: start;
+                                                            padding-top: 1px;
+                                                            Image {
+                                                                source: @image-url("icons/check.svg");
+                                                                width: 14px;
+                                                                height: 14px;
+                                                                colorize: #6ccb5f;
+                                                            }
+                                                        }
+                                                        Text {
+                                                            text: root.shortcut-message;
+                                                            color: #6ccb5f;
+                                                            font-size: 12px;
+                                                            wrap: word-wrap;
+                                                            horizontal-stretch: 1;
+                                                            accessible-role: text;
+                                                        }
+                                                    }
+                                                    if root.shortcut-message != "" && !root.shortcut-message-ok: Warning {
+                                                        text: root.shortcut-message;
+                                                    }
+                                                }
+                                                VerticalLayout {
+                                                    spacing: 4px;
+                                                    Hint { text: @tr("Desktop shortcut"); }
+                                                    if !root.narrow: HorizontalLayout {
+                                                        spacing: 8px;
+                                                        if !root.desktop-shortcut: Text {
+                                                            text: @tr("Not created");
+                                                            color: Palette.alternate-foreground;
+                                                            vertical-alignment: center;
+                                                            horizontal-stretch: 1;
+                                                        }
+                                                        if root.desktop-shortcut: HorizontalLayout {
+                                                            spacing: 6px;
+                                                            horizontal-stretch: 1;
+                                                            VerticalLayout {
+                                                                alignment: center;
+                                                                Image {
+                                                                    source: @image-url("icons/check.svg");
+                                                                    width: 14px;
+                                                                    height: 14px;
+                                                                    colorize: #6ccb5f;
+                                                                }
+                                                            }
+                                                            Text {
+                                                                text: @tr("On your desktop");
+                                                                vertical-alignment: center;
+                                                                horizontal-stretch: 1;
+                                                            }
+                                                        }
+                                                        Button {
+                                                            text: root.desktop-shortcut ? @tr("Remove") : @tr("Create");
+                                                            accessible-label: root.desktop-shortcut ? @tr("Remove the desktop shortcut") : @tr("Create a desktop shortcut");
+                                                            clicked => {
+                                                                if (root.desktop-shortcut) {
+                                                                    root.remove-desktop-shortcut();
+                                                                } else {
+                                                                    root.create-desktop-shortcut();
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.narrow: VerticalLayout {
+                                                        spacing: 6px;
+                                                        Text {
+                                                            text: root.desktop-shortcut ? @tr("On your desktop") : @tr("Not created");
+                                                            color: root.desktop-shortcut ? Palette.foreground : Palette.alternate-foreground;
+                                                            wrap: word-wrap;
+                                                        }
+                                                        HorizontalLayout {
+                                                            alignment: start;
+                                                            Button {
+                                                                text: root.desktop-shortcut ? @tr("Remove") : @tr("Create");
+                                                                accessible-label: root.desktop-shortcut ? @tr("Remove the desktop shortcut") : @tr("Create a desktop shortcut");
+                                                                clicked => {
+                                                                    if (root.desktop-shortcut) {
+                                                                        root.remove-desktop-shortcut();
+                                                                    } else {
+                                                                        root.create-desktop-shortcut();
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if root.desktop-shortcut: Hint { text: @tr("Right-click it to pin it to Start or the taskbar."); }
+                                                }
+                                                VerticalLayout {
+                                                    spacing: 4px;
+                                                    Hint { text: @tr("Command line"); }
+                                                    HorizontalLayout {
+                                                        alignment: start;
+                                                        Button {
+                                                            text: @tr("Copy command");
+                                                            clicked => { root.copy-preset-command(); }
+                                                        }
+                                                    }
+                                                    if root.command-copied != "": Text {
+                                                        text: @tr("Copied: {}", root.command-copied);
+                                                        color: #6ccb5f;
+                                                        font-size: 12px;
+                                                        wrap: word-wrap;
+                                                        accessible-role: text;
+                                                    }
                                                 }
                                             }
                                             VerticalLayout {
@@ -2751,6 +3171,45 @@ export component SettingsWindow inherits Window {
                             }
                             VerticalLayout {
                                 spacing: 8px;
+                                SectionTitle { text: @tr("Keyboard shortcuts"); }
+                                Card {
+                                    SettingRow {
+                                        title: @tr("Place windows with the keyboard");
+                                        description: @tr("In the zones of the layout chosen for each monitor in Monitors.");
+                                        Switch {
+                                            checked <=> root.keyboard;
+                                            accessible-label: @tr("Place windows with the keyboard");
+                                            toggled => { root.set-keyboard(self.checked); }
+                                        }
+                                    }
+                                    Rectangle {
+                                        height: 1px;
+                                        background: Palette.border;
+                                    }
+                                    Rectangle {
+                                        // Dimmed while off, as in Windows Settings.
+                                        opacity: root.keyboard ? 1 : 0.45;
+                                        VerticalLayout {
+                                            spacing: 10px;
+                                            KeysRow {
+                                                label: @tr("In zone 1 to 9");
+                                                key: @tr("1 to 9");
+                                            }
+                                            KeysRow {
+                                                label: @tr("In the zone beside it, then on the next monitor");
+                                                key: "← ↑ → ↓";
+                                            }
+                                            Hint { text: @tr("The digits work on the top row and on the numeric keypad. For zone 10 and up, use the arrows or the snap bar."); }
+                                            if root.keyboard && root.keys-taken != "": Warning {
+                                                text: root.keys-taken-count == 1 ? @tr("Another app uses {}: that key does nothing.", root.keys-taken)
+                                                    : @tr("Another app uses {}: these keys do nothing.", root.keys-taken);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 8px;
                                 SectionTitle { text: @tr("Updates"); }
                                 Card {
                                     SettingRow {
@@ -2843,17 +3302,26 @@ export component SettingsWindow inherits Window {
                                 heading: @tr("Place a window");
                                 Bullet { text: @tr("Drag a window by its title bar to the top of a monitor: the snap bar appears."); }
                                 Bullet { text: @tr("Hover a zone: it lights up, and a preview shows where the window will go."); }
+                                Bullet { text: @tr("To cover several zones, hold Ctrl and hover a second zone: the window covers both, and any zone between them."); }
                                 Bullet { text: @tr("Release the mouse to place the window there. Move away from the bar or press Escape to cancel."); }
                             }
                             HelpCard {
                                 number: 2;
+                                heading: @tr("Place a window from the keyboard");
+                                Bullet { text: @tr("Win + Ctrl + Alt + 1 to 9 puts the active window in that zone. The digits work on the top row and on the numeric keypad."); }
+                                Bullet { text: @tr("Win + Ctrl + Alt + an arrow moves it to the zone beside it, then on to the next monitor."); }
+                                Bullet { text: @tr("Each monitor uses one layout for these keys: choose it in Monitors."); }
+                                Bullet { text: @tr("Turn these keyboard shortcuts off in General."); }
+                            }
+                            HelpCard {
+                                number: 3;
                                 heading: @tr("Choose the layouts of the snap bar");
                                 Bullet { text: @tr("In Monitors, add, remove and reorder the layouts of the snap bar."); }
                                 Bullet { text: @tr("All monitors share them. Tick \"Use its own layouts on this monitor\" to give one a list of its own."); }
                                 Bullet { text: @tr("A monitor's snap bar can also be turned off."); }
                             }
                             HelpCard {
-                                number: 3;
+                                number: 4;
                                 heading: @tr("Create your own layouts");
                                 Bullet { text: @tr("In Layouts, click New layout: choose how many columns and rows, shape the grid, then create it. To start from another layout, duplicate it from its menu."); }
                                 Bullet { text: @tr("Drag a line to resize the zones next to it. Lines stick to halves, thirds and quarters; hold Alt while you grab one to place it freely."); }
@@ -2862,22 +3330,24 @@ export component SettingsWindow inherits Window {
                                 Bullet { text: @tr("The lines and zones of built-in layouts cannot be changed. Every change is saved at once."); }
                             }
                             HelpCard {
-                                number: 4;
+                                number: 5;
                                 heading: @tr("Place several apps at once");
                                 Bullet { text: @tr("In Presets, choose the monitors a preset arranges and a grid for each, then click a zone to choose its app. A zone holds one window."); }
                                 Bullet { text: @tr("Or arrange your windows with the snap bar, then click Capture my windows: the preset is made from where they are."); }
                                 Bullet { text: @tr("Activate a preset here or from the tray icon menu. Open windows are placed, the most recently used first."); }
                                 Bullet { text: @tr("Apps marked \"Start it if it isn't open\" are started first."); }
+                                Bullet { text: @tr("Under \"Activate it from\", give a preset a keyboard shortcut, or a desktop shortcut you can pin to Start or the taskbar."); }
+                                Bullet { text: @tr("The tray icon's Presets menu shows each preset's keyboard shortcut."); }
                             }
                             HelpCard {
-                                number: 5;
+                                number: 6;
                                 heading: @tr("The tray icon");
                                 Bullet { text: @tr("ShojiScreens runs in the notification area, next to the clock."); }
                                 Bullet { text: @tr("Click its icon to open these settings. Right-click it to activate a preset, pause ShojiScreens or quit it."); }
                             }
                             HelpCard {
-                                number: 6;
-                                heading: @tr("Command line, Stream Deck and shortcuts");
+                                number: 7;
+                                heading: @tr("Command line, Stream Deck and keyboard shortcuts");
                                 Bullet { text: @tr("Any tool that starts a program can place windows with these commands."); }
                                 Code {
                                     text: "shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]";
@@ -2888,12 +3358,16 @@ export component SettingsWindow inherits Window {
                                     note: @tr("Activates a preset.");
                                 }
                                 Code {
+                                    text: "shojiscreens preset --id <id>";
+                                    note: @tr("Activates a preset even after it is renamed: desktop shortcuts and Copy command use it.");
+                                }
+                                Code {
                                     text: "shojiscreens list";
                                     note: @tr("Shows the layout ids, the monitor numbers and the presets.");
                                 }
                             }
                             HelpCard {
-                                number: 7;
+                                number: 8;
                                 heading: @tr("Good to know");
                                 Bullet { text: @tr("Windows draws its own snap bar at the same place, over this one: turn it off in General."); }
                                 Bullet { text: @tr("Windows of apps running as administrator cannot be moved."); }
@@ -3553,9 +4027,7 @@ export component SettingsWindow inherits Window {
     if root.notice != 0: Rectangle {
         property <string> message: root.notice == 1 ? @tr("Activating \"{}\"…", root.notice-text)
             : root.notice == 2 ? @tr("\"{}\" activated.", root.notice-text)
-            : root.notice == 3 ? @tr("Some apps were not placed: {}", root.notice-text)
-            : root.notice == 5 ? @tr("Command not copied: a command line would misread this preset's name. Rename it without quotation marks, $ or `.")
-            : @tr("Copied: {}", root.notice-text);
+            : @tr("Some apps were not placed: {}", root.notice-text);
         width: min(root.width - 48px, message-text.preferred-width + 32px);
         height: message-text.preferred-height + 20px;
         x: (root.width - self.width) / 2;
@@ -3574,5 +4046,10 @@ export component SettingsWindow inherits Window {
             vertical-alignment: center;
             accessible-role: text;
         }
+    }
+
+    // While a keyboard shortcut is recorded, a click anywhere stops it.
+    if root.shortcut-recording: TouchArea {
+        clicked => { root.cancel-shortcut(); }
     }
 }

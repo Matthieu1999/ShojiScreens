@@ -14,21 +14,26 @@ use slint::{
     VecModel,
 };
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+    FindWindowW, GetForegroundWindow, SMTO_ABORTIFHUNG, SW_RESTORE, SendMessageTimeoutW,
+    SetForegroundWindow, ShowWindow,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
 use crate::apps::{self, AppWindow};
+use crate::desktop;
+use crate::hotkeys::{self, Combo};
 use crate::i18n::{self, tr};
 use crate::layout::{self, Dir, Divider, Frac, Layout, Part, Spacing, Split};
 use crate::monitors::{self, Monitor};
 use crate::presets;
+use crate::recorder::{self, Event};
 use crate::settings::{MonitorSettings, Preset, PresetMonitor, Settings, Slot};
 use crate::system;
 use crate::update;
@@ -52,6 +57,9 @@ struct State {
     dividers_model: Rc<VecModel<DividerView>>,
     preset: Option<usize>,
     presets: PresetsTab,
+    /// While a keyboard shortcut is recorded: the id of the preset it is for, and what stops
+    /// it after a while, or when the window is left.
+    recording: Option<(String, Timer)>,
 }
 
 /// The open settings window, found by its title in either interface language.
@@ -117,6 +125,7 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
         zones_model: Rc::new(VecModel::default()),
         dividers_model: Rc::new(VecModel::default()),
         presets: PresetsTab::default(),
+        recording: None,
     }));
     {
         let s = state.borrow();
@@ -124,9 +133,17 @@ fn open(settings: Settings) -> Result<(), slint::PlatformError> {
         ui.set_editor_dividers(ModelRc::from(s.dividers_model.clone()));
     }
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    {
+        let mut s = state.borrow_mut();
+        // Presets from before 0.9 get their id now, saved so that it never changes.
+        if s.settings.give_ids() {
+            save(&ui, &s);
+        }
+    }
     show_all(&ui, &mut state.borrow_mut());
     show_preset_name(&ui, &state.borrow());
-    show_general(&ui);
+    show_general(&ui, &state.borrow());
+    shortcuts_changed(&ui);
     wire(&ui, &state);
 
     // The user may change the Windows snap bar in Windows Settings while this window is open.
@@ -196,6 +213,13 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
             && (i as usize) < list.len()
         {
             list.remove(i as usize);
+        }
+        save(ui, s);
+        show_monitors(ui, s);
+    });
+    on!(on_set_keyboard_layout, |ui, s, id| {
+        if let Some(m) = s.monitor_settings() {
+            m.keyboard_layout = Some(id.to_string());
         }
         save(ui, s);
         show_monitors(ui, s);
@@ -344,11 +368,11 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         show_all(ui, s);
     });
 
-    on!(on_set_start_with_windows, |ui, _s, on| {
+    on!(on_set_start_with_windows, |ui, s, on| {
         if let Err(e) = system::set_start_with_windows(on) {
             ui.set_error(e.into());
         }
-        show_general(ui);
+        show_general(ui, s);
     });
     // Network calls run off the UI thread; the release found is kept for the install button.
     {
@@ -421,12 +445,18 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
             }
         });
     }
-    on!(on_set_windows_bar, |ui, _s, on| {
+    on!(on_set_keyboard, |ui, s, on| {
+        s.settings.keyboard = on;
+        save(ui, s);
+        shortcuts_changed(ui);
+        show_monitors(ui, s);
+    });
+    on!(on_set_windows_bar, |ui, s, on| {
         match system::set_windows_snap_bar(on) {
             Ok(()) => ui.set_explorer_restart_needed(true),
             Err(e) => ui.set_error(e.into()),
         }
-        show_general(ui);
+        show_general(ui, s);
     });
     {
         // Restarting Explorer takes a few seconds: off the UI thread, so the window stays live.
@@ -600,6 +630,8 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         copy.name = s
             .settings
             .free_preset_name(&format!("{} ({})", copy.name, tr("copy")), None);
+        // Two presets cannot share a keyboard shortcut.
+        copy.shortcut.clear();
         add_preset(ui, s, copy);
     });
     on!(on_delete_preset, |ui, s| {
@@ -610,6 +642,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         }
         s.presets.reset();
         save(ui, s);
+        shortcuts_changed(ui);
         show_presets(ui, s);
         show_preset_name(ui, s);
     });
@@ -621,8 +654,11 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         if name.is_empty() {
             ui.set_name_flash(NAME_KEPT);
         } else if name != s.settings.presets[i].name {
+            let old = s.settings.presets[i].name.clone();
             s.settings.presets[i].name = s.settings.free_preset_name(name, Some(i));
             save(ui, s);
+            // It works either way, by the preset's id; its name follows the preset's.
+            desktop::rename(&s.settings.presets[i].id, &old, &s.settings.presets[i].name);
             ui.set_name_flash(NAME_SAVED);
             show_presets(ui, s);
             show_preset_name(ui, s);
@@ -651,13 +687,67 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     }
     on!(on_copy_preset_command, |ui, s| {
         let Some(p) = s.current_preset() else { return };
-        let Some(command) = preset_command(&p.name) else {
-            return notify(ui, NOTICE_NOT_COPIED, p.name.clone());
-        };
+        let command = preset_command(&p.id);
         match system::copy_text(find_window(), &command) {
-            Ok(()) => notify(ui, NOTICE_COPIED, command),
+            Ok(()) => ui.set_command_copied(command.into()),
             Err(e) => ui.set_error(e.into()),
         }
+    });
+    on!(on_create_desktop_shortcut, |ui, s| {
+        let Some(p) = s.current_preset() else { return };
+        if let Err(e) = desktop::create(&p.id, &p.name) {
+            ui.set_error(e.into());
+        }
+        show_activate_from(ui, s);
+    });
+    on!(on_remove_desktop_shortcut, |ui, s| {
+        let Some(p) = s.current_preset() else { return };
+        if let Err(e) = desktop::remove(&p.id, &p.name) {
+            ui.set_error(e.into());
+        }
+        show_activate_from(ui, s);
+    });
+    {
+        let (weak, state) = (ui.as_weak(), state.clone());
+        ui.on_record_shortcut(move || {
+            let (w, st) = (weak.clone(), state.clone());
+            let started = recorder::start(move |event| {
+                with(&w, &st, |ui, s| on_recorded(ui, s, event));
+            });
+            if !started {
+                return;
+            }
+            with(&weak, &state, |ui, s| {
+                // The background app lets go of its keys meanwhile, so that they reach the window.
+                tell_background(1);
+                ui.set_shortcut_held(SharedString::new());
+                ui.set_shortcut_message(SharedString::new());
+                ui.set_shortcut_recording(true);
+                // Stops after 10 seconds, or as soon as another window is active: keys must not
+                // stay kept from the other apps.
+                let (w, st) = (weak.clone(), state.clone());
+                let started = std::time::Instant::now();
+                let timer = Timer::default();
+                timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+                    let left = find_window() != Some(unsafe { GetForegroundWindow() });
+                    if left || started.elapsed() > Duration::from_secs(10) {
+                        with(&w, &st, stop_recording);
+                    }
+                });
+                let preset = s.current_preset().map(|p| p.id.clone()).unwrap_or_default();
+                s.recording = Some((preset, timer));
+            });
+        });
+    }
+    on!(on_cancel_shortcut, |ui, s| { stop_recording(ui, s) });
+    on!(on_remove_shortcut, |ui, s| {
+        if let Some(p) = s.preset_mut() {
+            p.shortcut.clear();
+        }
+        save(ui, s);
+        shortcuts_changed(ui);
+        show_activate_from(ui, s);
+        show_shortcut_message(ui, true, tr("Removed."));
     });
     on!(on_set_monitor_used, |ui, s, i, on| {
         let Some(id) = s.presets.monitors.get(i as usize).cloned() else {
@@ -810,16 +900,159 @@ fn pick_program() -> Option<String> {
 const NOTICE_ACTIVATING: i32 = 1;
 const NOTICE_ACTIVATED: i32 = 2;
 const NOTICE_PROBLEMS: i32 = 3;
-const NOTICE_COPIED: i32 = 4;
-const NOTICE_NOT_COPIED: i32 = 5;
 
-/// The command that activates a preset, to paste in PowerShell, cmd or a launcher, or None when
-/// its name would not stay one plain argument there: inside double quotes, PowerShell still runs
-/// `$(…)` and reads ` as an escape, and a quote, PowerShell's curly ones included, or a line break
-/// ends the argument. Characters such as & | < > ^ % ' are plain text inside double quotes.
-fn preset_command(name: &str) -> Option<String> {
-    let unsafe_char = |c: char| matches!(c, '"' | '“' | '”' | '„' | '$' | '`') || c.is_control();
-    (!name.contains(unsafe_char)).then(|| format!("shojiscreens preset \"{name}\""))
+/// The command that activates a preset, to paste in PowerShell, cmd or a launcher. It names the
+/// preset by its id: hexadecimal digits, which no shell reads as anything else, and which a
+/// rename does not change.
+fn preset_command(id: &str) -> String {
+    debug_assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+    format!("shojiscreens preset --id {id}")
+}
+
+/// What a recorded key does: refused, or saved as the preset's keyboard shortcut.
+fn on_recorded(ui: &SettingsWindow, s: &mut State, event: Event) {
+    let Some(preset) = s.recording.as_ref().map(|(id, _)| id.clone()) else {
+        return;
+    };
+    let french = i18n::french();
+    let c = match event {
+        Event::Held(c) => {
+            let held = c.label(french);
+            let held = if held.is_empty() {
+                held
+            } else {
+                format!("{held} + …")
+            };
+            ui.set_shortcut_held(held.into());
+            return;
+        }
+        Event::Cancelled | Event::Tabbed => return stop_recording(ui, s),
+        Event::Pressed(c) => c,
+    };
+    ui.set_shortcut_held(SharedString::new());
+    let key = c.label(french);
+    // Refusals that leave recording on: another key may do.
+    if !hotkeys::known_key(c.vk) {
+        return show_shortcut_message(
+            ui,
+            false,
+            tr("Choose a letter, a digit, an F key or an arrow."),
+        );
+    }
+    if !c.alt && !c.win {
+        return show_shortcut_message(ui, false, tr("Add Alt or Win to that key."));
+    }
+    // Alt alone with a key is an app's: Alt + F4 closes windows, Alt + a letter opens menus.
+    if !c.win && !c.ctrl && !c.shift {
+        return show_shortcut_message(
+            ui,
+            false,
+            tr("Alt alone is not enough: add Ctrl, Shift or Win."),
+        );
+    }
+    if let Some(typed) = c.typed_character() {
+        let text = tr("On your keyboard, {key} types {char}. Choose another one.")
+            .replace("{key}", &key)
+            .replace("{char}", &typed);
+        return show_shortcut_message(ui, false, &text);
+    }
+    stop_recording(ui, s);
+    if c.places_windows() {
+        let text =
+            tr("ShojiScreens uses {key} to place windows. The keyboard shortcut stays as it was.")
+                .replace("{key}", &key);
+        return show_shortcut_message(ui, false, &text);
+    }
+    // The preset recording began for, even if another one is shown now.
+    let Some(i) = s.settings.presets.iter().position(|p| p.id == preset) else {
+        return;
+    };
+    let other = s
+        .settings
+        .presets
+        .iter()
+        .enumerate()
+        .find(|(j, p)| *j != i && Combo::parse(&p.shortcut) == Some(c));
+    if let Some((_, other)) = other {
+        let text =
+            tr("The preset {name} already uses {key}. The keyboard shortcut stays as it was.")
+                .replace("{name}", &other.name)
+                .replace("{key}", &key);
+        return show_shortcut_message(ui, false, &text);
+    }
+    if Combo::parse(&s.settings.presets[i].shortcut) == Some(c) {
+        return show_shortcut_message(ui, true, tr("Saved."));
+    }
+    // Tried before ShojiScreens takes it, which it does once it is saved.
+    let free = c.available();
+    s.settings.presets[i].shortcut = c.to_setting();
+    save(ui, s);
+    shortcuts_changed(ui);
+    show_activate_from(ui, s);
+    if free {
+        show_shortcut_message(ui, true, tr("Saved."));
+    } else {
+        let text = tr("Saved, but another app uses {key}: it does nothing for now.")
+            .replace("{key}", &key);
+        show_shortcut_message(ui, false, &text);
+    }
+}
+
+fn stop_recording(ui: &SettingsWindow, s: &mut State) {
+    recorder::finish();
+    s.recording = None;
+    ui.set_shortcut_recording(false);
+    ui.set_shortcut_held(SharedString::new());
+    // The background app takes its keys again.
+    shortcuts_changed(ui);
+}
+
+fn show_shortcut_message(ui: &SettingsWindow, ok: bool, text: &str) {
+    ui.set_shortcut_message_ok(ok);
+    ui.set_shortcut_message(text.into());
+}
+
+/// Tells the background app the keyboard shortcuts changed, and shows the keys that place
+/// windows another app holds. Without the background app, there is nothing to show.
+fn shortcuts_changed(ui: &SettingsWindow) {
+    let taken = tell_background(0);
+    let french = i18n::french();
+    let keys: Vec<String> = hotkeys::zone_keys()
+        .into_iter()
+        .filter(|(id, _, _)| taken.is_some_and(|t| t & hotkeys::bit(*id) != 0))
+        .map(|(_, c, _)| c.label(french))
+        .collect();
+    ui.set_keys_taken_count(keys.len() as i32);
+    ui.set_keys_taken(keys.join(", ").into());
+}
+
+/// Sends `app::WM_SHORTCUTS` to the background app, when it runs, and returns its answer.
+fn tell_background(wparam: usize) -> Option<u32> {
+    let app = crate::cli::background()?;
+    let mut answer = 0usize;
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            app,
+            crate::app::WM_SHORTCUTS,
+            WPARAM(wparam),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            2000,
+            Some(&mut answer),
+        )
+    };
+    (sent.0 != 0).then_some(answer as u32)
+}
+
+/// "Activate it from": the preset's keyboard shortcut and whether it has a desktop shortcut.
+fn show_activate_from(ui: &SettingsWindow, s: &State) {
+    let preset = s.current_preset();
+    let key = preset
+        .and_then(|p| Combo::parse(&p.shortcut))
+        .map(|c| c.label(i18n::french()))
+        .unwrap_or_default();
+    ui.set_preset_shortcut(key.into());
+    ui.set_desktop_shortcut(preset.is_some_and(|p| !desktop::find(&p.id, &p.name).is_empty()));
 }
 
 // What a rename or a dialog did, shown by the preset's name: see `name-flash` in settings.slint.
@@ -880,7 +1113,8 @@ fn activate_elsewhere(name: &str) -> Result<(), String> {
     Err(lines.join("; "))
 }
 
-fn add_preset(ui: &SettingsWindow, s: &mut State, preset: Preset) {
+fn add_preset(ui: &SettingsWindow, s: &mut State, mut preset: Preset) {
+    preset.id = s.settings.free_preset_id();
     s.settings.presets.push(preset);
     s.preset = Some(s.settings.presets.len() - 1);
     s.presets.reset();
@@ -1296,6 +1530,10 @@ fn show_preset_name(ui: &SettingsWindow, s: &State) {
             .unwrap_or_default()
             .into(),
     );
+    // Messages belong to the preset they were about.
+    ui.set_shortcut_message(SharedString::new());
+    ui.set_command_copied(SharedString::new());
+    show_activate_from(ui, s);
 }
 
 /// The map, the panel on the right and what activating the preset does.
@@ -1901,6 +2139,25 @@ fn show_monitors(ui: &SettingsWindow, s: &State) {
     let favorites = s.settings.favorites(id);
     let in_bar = |l: &Layout| favorites.iter().any(|f| f.id == l.id);
     ui.set_snap_groups(group_model(layout_groups(&s.settings, |_| true, in_bar)));
+    let keyboard = s.settings.keyboard_layout(id);
+    let chosen = |l: &Layout| keyboard.as_ref().is_some_and(|k| k.id == l.id);
+    let pick = |l: &Layout| LayoutItem {
+        chosen: chosen(l),
+        ..item(l, false)
+    };
+    ui.set_keyboard_favorites(model(favorites.iter().map(pick).collect()));
+    let others: Vec<LayoutItem> = s
+        .settings
+        .all_layouts()
+        .iter()
+        .filter(|l| !in_bar(l))
+        .map(pick)
+        .collect();
+    ui.set_keyboard_others(model(others));
+    if let Some(k) = &keyboard {
+        ui.set_keyboard_layout(item(k, false));
+        ui.set_keyboard_count(k.zone_count().min(9) as i32);
+    }
     let favorites: Vec<LayoutItem> = favorites.iter().map(|l| item(l, false)).collect();
     ui.set_favorites(ModelRc::new(VecModel::from(favorites)));
 }
@@ -2070,9 +2327,10 @@ fn show_editor(ui: &SettingsWindow, s: &mut State) {
     ui.set_inset_bottom(bottom);
 }
 
-fn show_general(ui: &SettingsWindow) {
+fn show_general(ui: &SettingsWindow, s: &State) {
     ui.set_start_with_windows(system::starts_with_windows());
     ui.set_windows_bar(system::windows_snap_bar_setting());
+    ui.set_keyboard(s.settings.keyboard);
 }
 
 fn item(l: &Layout, builtin: bool) -> LayoutItem {
@@ -2116,26 +2374,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_copied_command_keeps_the_preset_name_one_plain_argument() {
+    fn a_copied_command_names_the_preset_by_its_id() {
+        let mut settings = Settings::default();
+        settings
+            .presets
+            .push(Preset::named("Evil $(calc) \"`".into()));
+        settings.give_ids();
+        let id = settings.presets[0].id.clone();
         assert_eq!(
-            preset_command("Morning").as_deref(),
-            Some("shojiscreens preset \"Morning\"")
+            preset_command(&id),
+            format!("shojiscreens preset --id {id}")
         );
-        assert_eq!(
-            preset_command("R&D | <tests> ^ 50% 'été' (1)").as_deref(),
-            Some("shojiscreens preset \"R&D | <tests> ^ 50% 'été' (1)\"")
+        assert!(
+            preset_command(&id)
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || " -".contains(c))
         );
-        for name in [
-            "Evil $(calc)",
-            "a`\"; calc; `\"",
-            "say \"hi\"",
-            "curly “quote”",
-            "low „quote",
-            "two\nlines",
-            "tab\there",
-        ] {
-            assert_eq!(preset_command(name), None, "{name:?}");
-        }
     }
 
     #[test]
@@ -2257,6 +2511,7 @@ mod tests {
             dividers_model: Rc::new(VecModel::default()),
             preset: None,
             presets: PresetsTab::default(),
+            recording: None,
         };
         assert!(s.is_builtin(), "the first layout is a built-in one");
         s.draft = Some(new_grid(3, 2));

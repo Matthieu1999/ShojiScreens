@@ -25,6 +25,9 @@ These words are used in the interface, the documentation and the code.
 | Favorite layouts | The layouts the snap bar shows, in the user's order. All monitors share one list, unless a monitor has a list of its own. |
 | Snap bar | The bar that appears at the top of a monitor while a window is dragged there. |
 | Preset | A saved arrangement: which app goes in which zone of which monitor. |
+| Keyboard shortcut | Keys that place the active window (Win + Ctrl + Alt + 1 to 9 and the arrows), or that a user gives a preset. Never just "shortcut": in French, "raccourci" also means a desktop shortcut. |
+| Layout used by keyboard shortcuts | The layout whose zones the keys use on a monitor: its first snap bar layout, unless one is chosen in Monitors. |
+| Desktop shortcut | A file on the desktop that activates a preset, by its id. |
 
 ## Decisions
 
@@ -46,6 +49,12 @@ These words are used in the interface, the documentation and the code.
 | Every testable delivery raises the version | The owner can tell which build is installed. 1.0.0 is kept for the first release. |
 | Stream Deck in version 2 | The command line is already usable from any deck or macro tool. |
 | Spacing belongs to the layout | Set in one place, the layout editor, for the whole layout or one zone (owner's choice, 2026-12-06). It works on built-in layouts too: their lines and zones stay fixed, and what is set on them is kept apart in the settings. |
+| The keys are fixed: Win + Ctrl + Alt | Windows reads AltGr as Ctrl + Alt, so Ctrl + Alt + digit would stop AZERTY users from typing # { [. With Win, the top-row digits are safe too, so laptops without a numeric keypad have them. On by default, as nothing else uses them; one switch turns them off (owner's choice after three specialists' review, 2026-12-06). |
+| The keys use one layout per monitor, chosen in Monitors | Reordering the snap bar for looks must not change what the keys do. Only the settings window writes the settings file, so there is no "next layout" key, which the background app would have to save. |
+| Arrows go by geometry | The zone beside the window in that direction, nearest first, then the one overlapping it most; then the next monitor. Never by zone number, which goes column by column. |
+| Spans from the snap bar with Ctrl | Thumbnail zones are 20 to 60 pixels wide: a band near a line would flash spans on every move. |
+| Presets have a stable id | Desktop shortcuts and `preset --id` keep working after a rename, and an id needs no quoting in a shell. |
+| The shortcut recorder reads keys with a hook of the settings window's thread only | Slint tells neither the numeric keypad from the top row nor AltGr from Ctrl + Alt. A global keyboard hook would see every key typed anywhere; this one sees only keys sent to the settings window, while recording. The background app lets go of its keys meanwhile, and takes them back after 15 seconds at most. |
 | Spacing is taken inside the zones | Layouts stay proportions, and dividers move zones exactly as before; the space is taken off when a window is placed. A zone keeps its number when it becomes empty space, so presets and commands still point to the same zones. Spacing never makes a window smaller than 120 × 80 pixels, or than its zone. |
 
 ## Built-in layouts
@@ -164,6 +173,20 @@ Each milestone ends with something usable, and each item is one pull request or 
 - The snap bar outlines empty space and does not offer it, and its preview shows where the window
   goes with the spacing. Presets, Capture my windows and `snap` use the same spacing.
 
+### M6c: Keyboard shortcuts (0.9, 2026-12-06)
+
+- Win + Ctrl + Alt + 1 to 9 (top row and numeric keypad) places the active window in a zone of its
+  monitor's keyboard layout; Win + Ctrl + Alt + arrows move it to the zone beside it, then on to
+  the next monitor. A mini snap bar shows where it went, or why nothing moved, and screen readers
+  hear it. A switch in General; the layout per monitor in Monitors.
+- In the snap bar, Ctrl spans two zones of a layout and those between them, as `snap A-B` does.
+- Presets: "Activate it from" in the preset panel, with a recorded keyboard shortcut, a desktop
+  shortcut (its own taskbar identity, so pinned presets stay apart) and Copy command, which now
+  copies `preset --id <id>`. The tray menu shows each preset's keys. A preset started without a
+  console reports its problems as a notification, and one preset is activated at a time.
+- Designed with three specialists (Windows platform, interaction, UI) and an interactive mockup
+  the owner tested first.
+
 ### M7: Release 1.0
 
 - Set the version to 1.0.0 and publish it with `scripts/release.ps1`.
@@ -179,7 +202,9 @@ Each milestone ends with something usable, and each item is one pull request or 
 
 These are left out until someone asks for them:
 
-- Keyboard shortcuts per zone.
+- Spanning zones from the keyboard (Win + Ctrl + Alt + Shift is the Office key).
+- A key that switches a monitor's layout.
+- Cycling through the windows of a zone.
 - A full-screen zone overlay while holding Shift during a drag.
 - Free-form or overlapping zones.
 - Awareness of virtual desktops.

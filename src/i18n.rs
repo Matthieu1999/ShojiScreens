@@ -60,6 +60,43 @@ fn translate(english: &'static str, french: bool) -> &'static str {
         "3 rows" => "3 lignes",
         "My setup" => "Ma disposition",
         "Disconnected monitor" => "Écran déconnecté",
+        "No layout for the keyboard shortcuts" => "Aucune disposition pour les raccourcis clavier",
+        "{layout} has zones 1 to {count}." => "{layout} a les zones 1 à {count}.",
+        "Zone {n} is empty space." => "La zone {n} est un espace vide.",
+        "No zone further that way." => "Aucune zone plus loin de ce côté.",
+        "Another app uses these keyboard shortcuts, so they do nothing: {}." => {
+            "Une autre application utilise ces raccourcis clavier, ils ne font donc rien : {}."
+        }
+        "Keyboard shortcuts" => "Raccourcis clavier",
+        "No window to place" => "Aucune fenêtre à placer",
+        "Zone {n} of {layout}" => "Zone {n} de {layout}",
+        "This window runs as administrator: Windows does not let ShojiScreens move it." => {
+            "Cette fenêtre s’exécute en tant qu’administrateur : Windows ne laisse pas ShojiScreens la déplacer."
+        }
+        "Windows did not let ShojiScreens move this window." => {
+            "Windows n’a pas laissé ShojiScreens déplacer cette fenêtre."
+        }
+        "Removed." => "Retiré.",
+        "Choose a letter, a digit, an F key or an arrow." => {
+            "Choisissez une lettre, un chiffre, une touche F ou une flèche."
+        }
+        "Add Alt or Win to that key." => "Ajoutez Alt ou Win à cette touche.",
+        "Alt alone is not enough: add Ctrl, Shift or Win." => {
+            "Alt seul ne suffit pas : ajoutez Ctrl, Maj ou Win."
+        }
+        "On your keyboard, {key} types {char}. Choose another one." => {
+            "Sur votre clavier, {key} tape {char}. Choisissez-en un autre."
+        }
+        "ShojiScreens uses {key} to place windows. The keyboard shortcut stays as it was." => {
+            "ShojiScreens utilise {key} pour placer les fenêtres. Le raccourci clavier reste tel qu’il était."
+        }
+        "The preset {name} already uses {key}. The keyboard shortcut stays as it was." => {
+            "Le préréglage {name} utilise déjà {key}. Le raccourci clavier reste tel qu’il était."
+        }
+        "Saved." => "Enregistré.",
+        "Saved, but another app uses {key}: it does nothing for now." => {
+            "Enregistré, mais une autre application utilise {key} : il ne fait rien pour l’instant."
+        }
         _ => english,
     }
 }
@@ -96,6 +133,25 @@ mod tests {
             "3 rows",
             "My setup",
             "Disconnected monitor",
+            "No layout for the keyboard shortcuts",
+            "{layout} has zones 1 to {count}.",
+            "Zone {n} is empty space.",
+            "No zone further that way.",
+            "Another app uses these keyboard shortcuts, so they do nothing: {}.",
+            "Keyboard shortcuts",
+            "No window to place",
+            "Zone {n} of {layout}",
+            "This window runs as administrator: Windows does not let ShojiScreens move it.",
+            "Windows did not let ShojiScreens move this window.",
+            "Removed.",
+            "Choose a letter, a digit, an F key or an arrow.",
+            "Add Alt or Win to that key.",
+            "Alt alone is not enough: add Ctrl, Shift or Win.",
+            "On your keyboard, {key} types {char}. Choose another one.",
+            "ShojiScreens uses {key} to place windows. The keyboard shortcut stays as it was.",
+            "The preset {name} already uses {key}. The keyboard shortcut stays as it was.",
+            "Saved.",
+            "Saved, but another app uses {key}: it does nothing for now.",
         ] {
             assert_ne!(translate(english, true), english, "{english}");
             assert_eq!(translate(english, false), english);

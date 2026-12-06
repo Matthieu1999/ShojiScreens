@@ -256,7 +256,7 @@ fn best_fit<'a>(
 
 /// Whether a window fills a zone, give or take a few pixels: some apps size their window in
 /// steps, such as a terminal's character cells.
-fn fills(frame: RECT, zone: RECT) -> bool {
+pub fn fills(frame: RECT, zone: RECT) -> bool {
     const SLACK: i32 = 24;
     (frame.left - zone.left).abs() <= SLACK
         && (frame.top - zone.top).abs() <= SLACK

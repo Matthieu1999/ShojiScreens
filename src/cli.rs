@@ -3,13 +3,20 @@
 use std::process::ExitCode;
 
 use serde_json::json;
-use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM,
 };
-use windows::core::{PCWSTR, w};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::{
+    CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+    WM_CLOSE, WM_COPYDATA,
+};
+use windows::core::PCWSTR;
 
 use crate::monitors::{self, Monitor};
 use crate::place;
@@ -20,6 +27,7 @@ pub const USAGE: &str = "\
 Usage:
   shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]
   shojiscreens preset <name>
+  shojiscreens preset --id <id>
   shojiscreens list [--json]
   shojiscreens settings
   shojiscreens quit
@@ -28,8 +36,10 @@ snap      Moves a window to a zone of a layout, on the window's monitor or on mo
            <zone> is a zone number, or a span A-B covering zones A to B.
            The window is the foreground one, or with --app the most recently used window of
            that app (an executable name or path); --launch starts the app if it has none.
-preset     Places the apps of a preset, as set in the settings window.
-list       Lists the monitors with their numbers, the layouts with their ids, and the presets.
+preset     Places the apps of a preset, as set in the settings window. With --id, finds it by
+           the id its desktop shortcut and Copy command use: a rename does not change it.
+list       Lists the monitors with their numbers, the layouts with their ids, and the presets
+           with their ids.
 settings   Opens the settings window.
 quit       Closes the background app and the settings window, and waits until they exit.
 
@@ -37,7 +47,8 @@ Examples:
   shojiscreens snap wide-center 2
   shojiscreens snap grid-2x2 3-4 --monitor 2
   shojiscreens snap wide-center 1 --app chrome.exe --launch
-  shojiscreens preset \"Morning\"";
+  shojiscreens preset \"Morning\"
+  shojiscreens preset --id 3f9a6c1e";
 
 #[derive(Debug, Default, PartialEq)]
 struct SnapOptions<'a> {
@@ -77,7 +88,8 @@ pub fn run(args: &[String]) -> ExitCode {
             Some(options) => snap(layout, zone, options),
             None => return usage(),
         },
-        ["preset", name] => preset(name),
+        ["preset", "--id", id] => reported(preset(PresetBy::Id(id))),
+        ["preset", name] => reported(preset(PresetBy::Name(name))),
         ["list"] => list(false),
         ["list", "--json"] => list(true),
         ["settings"] => return crate::ui::run(),
@@ -104,10 +116,10 @@ fn usage() -> ExitCode {
 /// Asks the background app and the settings window to close, as their own Quit does, and
 /// waits up to 5 seconds for each. The installer uses it before replacing or removing files.
 fn quit() {
-    let background = unsafe { FindWindowW(w!("ShojiScreens.App"), PCWSTR::null()) }
-        .ok()
-        .filter(|&hwnd| crate::apps::is_ours(hwnd));
-    for hwnd in [background, crate::ui::find_window()].into_iter().flatten() {
+    for hwnd in [background(), crate::ui::find_window()]
+        .into_iter()
+        .flatten()
+    {
         unsafe {
             let mut pid = 0;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -145,17 +157,79 @@ fn snap(layout_id: &str, zone: &str, options: SnapOptions) -> Result<(), String>
     Ok(())
 }
 
-fn preset(name: &str) -> Result<(), String> {
+enum PresetBy<'a> {
+    Name(&'a str),
+    Id(&'a str),
+}
+
+fn preset(by: PresetBy) -> Result<(), String> {
     let settings = Settings::load()?;
-    let preset = settings
-        .preset(name)
-        .ok_or_else(|| format!("unknown preset '{name}': `shojiscreens list` shows the presets"))?;
+    let preset = match by {
+        PresetBy::Name(name) => settings.preset(name).ok_or_else(|| {
+            format!("unknown preset '{name}': `shojiscreens list` shows the presets")
+        })?,
+        PresetBy::Id(id) => settings
+            .preset_by_id(id)
+            .ok_or_else(|| format!("no preset has the id '{id}': it may have been deleted"))?,
+    };
+    // One preset at a time: a keyboard shortcut pressed twice, or the tray menu and a key,
+    // would otherwise start the same apps twice. Released when this process ends.
+    let name = crate::app::instance(r"Local\ShojiScreens.Preset");
+    let _running = unsafe { CreateMutexW(None, true, &name) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return Err(format!(
+            "{}: another preset is still being activated",
+            preset.name
+        ));
+    }
     let problems = presets::activate(preset, &settings);
     if problems.is_empty() {
         Ok(())
     } else {
-        Err(problems.join("\n"))
+        Err(format!("{}: {}", preset.name, problems.join("\n")))
     }
+}
+
+/// A `preset` started by a desktop shortcut or a keyboard shortcut has no console to print its
+/// problems in: the background app shows them as a notification instead, or a message box when
+/// it does not run.
+fn reported(result: Result<(), String>) -> Result<(), String> {
+    let console =
+        unsafe { GetStdHandle(STD_ERROR_HANDLE) }.is_ok_and(|h| !h.is_invalid() && !h.0.is_null());
+    if let (Err(e), false) = (&result, console) {
+        let wide: Vec<u16> = e.encode_utf16().take(2000).collect();
+        let data = COPYDATASTRUCT {
+            dwData: crate::app::PROBLEMS,
+            cbData: (wide.len() * 2) as u32,
+            lpData: wide.as_ptr() as *mut _,
+        };
+        let shown = background().is_some_and(|hwnd| {
+            let mut answer = 0;
+            let sent = unsafe {
+                SendMessageTimeoutW(
+                    hwnd,
+                    WM_COPYDATA,
+                    WPARAM(0),
+                    LPARAM(&raw const data as isize),
+                    SMTO_ABORTIFHUNG,
+                    3000,
+                    Some(&mut answer),
+                )
+            };
+            sent.0 != 0 && answer == 1
+        });
+        if !shown {
+            crate::system::error_box(e);
+        }
+    }
+    result
+}
+
+/// The background app's window, when it runs.
+pub fn background() -> Option<HWND> {
+    unsafe { FindWindowW(&crate::app::instance(crate::app::CLASS), PCWSTR::null()) }
+        .ok()
+        .filter(|&hwnd| crate::apps::is_ours(hwnd))
 }
 
 fn by_number(n: &str) -> Result<Monitor, String> {
@@ -201,7 +275,13 @@ fn list(as_json: bool) -> Result<(), String> {
             })
             .collect();
         let presets: Vec<_> = settings.presets.iter().map(|p| &p.name).collect();
-        let out = json!({ "monitors": monitors, "layouts": layouts, "presets": presets });
+        // Next to the names, which scripts already read: each preset's id, by name.
+        let ids: serde_json::Map<String, serde_json::Value> = settings
+            .presets
+            .iter()
+            .map(|p| (p.name.clone(), p.id.clone().into()))
+            .collect();
+        let out = json!({ "monitors": monitors, "layouts": layouts, "presets": presets, "preset_ids": ids });
         println!(
             "{}",
             serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
@@ -229,7 +309,12 @@ fn list(as_json: bool) -> Result<(), String> {
     if !settings.presets.is_empty() {
         println!("\nPresets");
         for p in &settings.presets {
-            println!("  {:<26} {} apps", p.name, settings.placed_apps(p));
+            let id = if p.id.is_empty() {
+                String::new()
+            } else {
+                format!("  --id {}", p.id)
+            };
+            println!("  {:<26} {} apps{id}", p.name, settings.placed_apps(p));
         }
     }
     Ok(())

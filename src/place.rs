@@ -69,7 +69,7 @@ pub fn maximized(hwnd: HWND) -> bool {
     unsafe { IsZoomed(hwnd).as_bool() }
 }
 
-fn visible_frame(hwnd: HWND) -> Option<RECT> {
+pub fn visible_frame(hwnd: HWND) -> Option<RECT> {
     let mut frame = RECT::default();
     unsafe {
         DwmGetWindowAttribute(

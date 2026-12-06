@@ -183,8 +183,8 @@ msgstr "Placer plusieurs applications d’un coup"
 msgid "The tray icon"
 msgstr "L’icône de la zone de notification"
 
-msgid "Command line, Stream Deck and shortcuts"
-msgstr "Ligne de commande, Stream Deck et raccourcis"
+msgid "Command line, Stream Deck and keyboard shortcuts"
+msgstr "Ligne de commande, Stream Deck et raccourcis clavier"
 
 msgid "Good to know"
 msgstr "Bon à savoir"
@@ -335,9 +335,6 @@ msgstr "Capturer mes fenêtres"
 
 msgid "Copied: {}"
 msgstr "Copié : {}"
-
-msgid "Command not copied: a command line would misread this preset's name. Rename it without quotation marks, $ or `."
-msgstr "Commande non copiée : une ligne de commande lirait mal le nom de ce préréglage. Renommez-le sans guillemets, $ ni `."
 
 msgid "Copy command"
 msgstr "Copier la commande"
@@ -784,3 +781,117 @@ msgstr "Toute la disposition"
 
 msgid "No window goes to empty space."
 msgstr "Aucune fenêtre ne va dans un espace vide."
+
+msgid "Win + Ctrl + Alt + 1 to {}"
+msgstr "Win + Ctrl + Alt + 1 à {}"
+
+msgid "Arranged as in Windows. Select one to set its snap bar and the layout its keyboard shortcuts use."
+msgstr "Disposés comme dans Windows. Sélectionnez-en un pour régler sa barre d’ancrage et la disposition de ses raccourcis clavier."
+
+msgid "Layout used by keyboard shortcuts"
+msgstr "Disposition des raccourcis clavier"
+
+msgid "In this monitor's snap bar"
+msgstr "Dans la barre d’ancrage de cet écran"
+
+msgid "Keyboard shortcut: {}."
+msgstr "Raccourci clavier : {}."
+
+msgid "Activate it from"
+msgstr "L’activer depuis"
+
+msgid "Keyboard shortcut"
+msgstr "Raccourci clavier"
+
+msgid "Keyboard shortcut for {}: press the keys, or Escape to cancel"
+msgstr "Raccourci clavier de {} : appuyez sur les touches, ou sur Échap pour annuler"
+
+msgid "Press the keys, or Escape to cancel"
+msgstr "Appuyez sur les touches, ou sur Échap pour annuler"
+
+msgid "None"
+msgstr "Aucun"
+
+msgid "Set"
+msgstr "Définir"
+
+msgid "Change"
+msgstr "Modifier"
+
+msgid "Remove the keyboard shortcut"
+msgstr "Retirer le raccourci clavier"
+
+msgid "Desktop shortcut"
+msgstr "Raccourci sur le Bureau"
+
+msgid "Not created"
+msgstr "Pas créé"
+
+msgid "On your desktop"
+msgstr "Sur votre Bureau"
+
+msgid "Remove the desktop shortcut"
+msgstr "Retirer le raccourci du Bureau"
+
+msgid "Create a desktop shortcut"
+msgstr "Créer un raccourci sur le Bureau"
+
+msgid "Right-click it to pin it to Start or the taskbar."
+msgstr "Faites un clic droit dessus pour l’épingler au menu Démarrer ou à la barre des tâches."
+
+msgid "Command line"
+msgstr "Ligne de commande"
+
+msgid "Keyboard shortcuts"
+msgstr "Raccourcis clavier"
+
+msgid "Place windows with the keyboard"
+msgstr "Placer les fenêtres au clavier"
+
+msgid "In the zones of the layout chosen for each monitor in Monitors."
+msgstr "Dans les zones de la disposition choisie pour chaque écran dans Écrans."
+
+msgid "In zone 1 to 9"
+msgstr "Dans la zone 1 à 9"
+
+msgid "1 to 9"
+msgstr "1 à 9"
+
+msgid "In the zone beside it, then on the next monitor"
+msgstr "Dans la zone voisine, puis sur l’écran suivant"
+
+msgid "The digits work on the top row and on the numeric keypad. For zone 10 and up, use the arrows or the snap bar."
+msgstr "Les chiffres marchent sur la rangée du haut et sur le pavé numérique. Pour la zone 10 et au-delà, utilisez les flèches ou la barre d’ancrage."
+
+msgid "Another app uses {}: that key does nothing."
+msgstr "Une autre application utilise {} : cette touche ne fait rien."
+
+msgid "Another app uses {}: these keys do nothing."
+msgstr "Une autre application utilise {} : ces touches ne font rien."
+
+msgid "To cover several zones, hold Ctrl and hover a second zone: the window covers both, and any zone between them."
+msgstr "Pour couvrir plusieurs zones, maintenez Ctrl et survolez une deuxième zone : la fenêtre couvre les deux, et toute zone entre elles."
+
+msgid "Place a window from the keyboard"
+msgstr "Placer une fenêtre au clavier"
+
+msgid "Win + Ctrl + Alt + 1 to 9 puts the active window in that zone. The digits work on the top row and on the numeric keypad."
+msgstr "Win + Ctrl + Alt + 1 à 9 place la fenêtre active dans cette zone. Les chiffres marchent sur la rangée du haut et sur le pavé numérique."
+
+msgid "Win + Ctrl + Alt + an arrow moves it to the zone beside it, then on to the next monitor."
+msgstr "Win + Ctrl + Alt + une flèche la déplace dans la zone voisine, puis sur l’écran suivant."
+
+msgid "Each monitor uses one layout for these keys: choose it in Monitors."
+msgstr "Chaque écran utilise une disposition pour ces touches : choisissez-la dans Écrans."
+
+msgid "Turn these keyboard shortcuts off in General."
+msgstr "Désactivez ces raccourcis clavier dans Général."
+
+msgid "Under \"Activate it from\", give a preset a keyboard shortcut, or a desktop shortcut you can pin to Start or the taskbar."
+msgstr "Sous « L’activer depuis », donnez à un préréglage un raccourci clavier, ou un raccourci sur le Bureau à épingler au menu Démarrer ou à la barre des tâches."
+
+msgid "The tray icon's Presets menu shows each preset's keyboard shortcut."
+msgstr "Le menu Préréglages de l’icône montre le raccourci clavier de chaque préréglage."
+
+msgid "Activates a preset even after it is renamed: desktop shortcuts and Copy command use it."
+msgstr "Active un préréglage même après l’avoir renommé : les raccourcis sur le Bureau et Copier la commande l’utilisent."
