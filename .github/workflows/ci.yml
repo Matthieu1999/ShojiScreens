@@ -1,11 +1,10 @@
 name: CI
 
 # Pull requests are checked on the developer's machine before they are pushed: the pre-push hook
-# (.githooks/pre-push) runs these same steps. This run, after a merge or on demand, double-checks
-# main and provides the installer as a build artifact.
+# (.githooks/pre-push) runs these same steps, and a pull request merges only when it is up to date
+# with main, so main holds what the hook tested. This run is on demand only (Actions > CI > Run
+# workflow): a check on a clean machine, with the installer as a build artifact.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
