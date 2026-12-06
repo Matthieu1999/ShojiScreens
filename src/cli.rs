@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetWindowThreadProcessId, PostMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
     WM_CLOSE, WM_COPYDATA,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::PCWSTR;
 
 use crate::monitors::{self, Monitor};
 use crate::place;
@@ -174,7 +174,8 @@ fn preset(by: PresetBy) -> Result<(), String> {
     };
     // One preset at a time: a keyboard shortcut pressed twice, or the tray menu and a key,
     // would otherwise start the same apps twice. Released when this process ends.
-    let _running = unsafe { CreateMutexW(None, true, w!(r"Local\ShojiScreens.Preset")) };
+    let name = crate::app::instance(r"Local\ShojiScreens.Preset");
+    let _running = unsafe { CreateMutexW(None, true, &name) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Err(format!(
             "{}: another preset is still being activated",
@@ -274,7 +275,13 @@ fn list(as_json: bool) -> Result<(), String> {
             })
             .collect();
         let presets: Vec<_> = settings.presets.iter().map(|p| &p.name).collect();
-        let out = json!({ "monitors": monitors, "layouts": layouts, "presets": presets });
+        // Next to the names, which scripts already read: each preset's id, by name.
+        let ids: serde_json::Map<String, serde_json::Value> = settings
+            .presets
+            .iter()
+            .map(|p| (p.name.clone(), p.id.clone().into()))
+            .collect();
+        let out = json!({ "monitors": monitors, "layouts": layouts, "presets": presets, "preset_ids": ids });
         println!(
             "{}",
             serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?

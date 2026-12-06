@@ -202,7 +202,8 @@ or with `--app` the most recently used window of that app (an executable name su
 `preset` exits with an error listing what it could not place, for example an app that did not
 start in time. Started by a keyboard or desktop shortcut, where there is no console, it shows them
 in a notification instead. `preset --id <id>` finds the preset by its id, which a rename does not
-change: Copy command and desktop shortcuts use it, and `list` shows it. One preset is activated at
+change: Copy command and desktop shortcuts use it, and `list` shows it (`list --json` under
+`preset_ids`, by name). One preset is activated at
 a time.
 
 ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:

@@ -178,8 +178,11 @@ fn start() -> windows::core::Result<HWINEVENTHOOK> {
             Ordering::Relaxed,
         );
         // Should this app run as administrator, the settings window and `preset` still reach it.
-        for message in [WM_SHORTCUTS, WM_COPYDATA] {
-            let _ = ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None);
+        // Only then: otherwise apps of a lower integrity, such as sandboxed ones, would too.
+        if system::elevated() {
+            for message in [WM_SHORTCUTS, WM_COPYDATA] {
+                let _ = ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, None);
+            }
         }
         let mut app = App {
             hwnd,
@@ -282,13 +285,19 @@ impl App {
                 }
             }
         }
+        let mut seen = Vec::new();
         for (i, p) in self.settings.presets.iter().enumerate() {
-            // The settings window never saves one of the keys that place windows.
+            // The settings window never saves one of the keys that place windows, the same keys
+            // for two presets, or a preset without an id: a hand-edited file may.
             let Some(c) = Combo::parse(&p.shortcut).filter(|c| !c.places_windows()) else {
                 continue;
             };
+            if p.id.is_empty() || seen.contains(&c) {
+                continue;
+            }
+            seen.push(c);
             let id = PRESET_KEY + i as i32;
-            if !p.id.is_empty() && take(id, c) {
+            if take(id, c) {
                 registered.push(id);
                 self.preset_keys.push((id, p.id.clone()));
             } else {

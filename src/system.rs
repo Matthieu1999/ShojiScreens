@@ -1,7 +1,10 @@
 //! Windows settings ShojiScreens uses: theme, accent color, Snap, startup.
 //! It changes only the Windows snap bar setting, and only when the user asks.
 
-use windows::Win32::Foundation::{COLORREF, ERROR_SUCCESS, GlobalFree, HANDLE, HWND, WIN32_ERROR};
+use windows::Win32::Foundation::{
+    COLORREF, CloseHandle, ERROR_SUCCESS, GlobalFree, HANDLE, HWND, WIN32_ERROR,
+};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
@@ -15,6 +18,7 @@ use windows::Win32::System::RestartManager::{
     CCH_RM_SESSION_KEY, RmEndSession, RmForceShutdown, RmRegisterResources, RmRestart, RmShutdown,
     RmStartSession,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
@@ -188,6 +192,28 @@ pub fn copy_text(owner: Option<HWND>, text: &str) -> Result<(), String> {
         })();
         let _ = CloseClipboard();
         result.map_err(|e| format!("cannot copy: {e}"))
+    }
+}
+
+/// Whether this process runs as administrator.
+pub fn elevated() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut size = 0;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&raw mut elevation).cast()),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && elevation.TokenIsElevated != 0
     }
 }
 

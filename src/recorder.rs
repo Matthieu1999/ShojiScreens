@@ -34,13 +34,10 @@ pub enum Event {
 /// What the hook knows of the keyboard.
 #[derive(Default)]
 struct Keys {
-    /// Keys whose press the hook kept: their release is kept too.
+    /// Keys whose press the hook kept from the window: their release is kept too.
     held: Vec<u32>,
     /// Modifiers down, by virtual-key code, including those already down when recording began.
     down: Vec<u32>,
-    /// Off once a shortcut is recorded or recording is cancelled: the hook then only waits for
-    /// the keys it kept to be released.
-    listening: bool,
 }
 
 /// What the window does with each event.
@@ -79,7 +76,6 @@ pub fn start(on_event: impl Fn(Event) + 'static) -> bool {
                 .into_iter()
                 .filter(|&vk| unsafe { GetKeyState(vk as i32) } < 0)
                 .collect(),
-            listening: true,
         }
     });
     ON_EVENT.with_borrow_mut(|e| *e = Some(Rc::new(on_event)));
@@ -117,32 +113,35 @@ impl Keys {
             if modifier {
                 self.down.retain(|&k| k != vk);
             }
-            let Some(i) = self.held.iter().position(|&k| k == vk) else {
-                return (false, None);
-            };
-            self.held.remove(i);
-            let event = (self.listening && modifier).then(|| Event::Held(modifiers(&self.down)));
-            return (true, event);
+            let kept = self.held.iter().position(|&k| k == vk);
+            if let Some(i) = kept {
+                self.held.remove(i);
+            }
+            let event = modifier.then(|| Event::Held(modifiers(&self.down)));
+            return (kept.is_some(), event);
         }
-        if !self.listening || narrator || NARRATOR.contains(&vk) {
+        if narrator || NARRATOR.contains(&vk) {
             return (false, None);
         }
-        let repeat = self.held.contains(&vk);
         if modifier {
-            if !self.down.contains(&vk) {
+            let repeat = self.down.contains(&vk);
+            if !repeat {
                 self.down.push(vk);
             }
-            if repeat {
-                return (true, None);
+            // Shift, Ctrl and Win do nothing alone, and Shift + Tab must reach the window. Alt
+            // is kept: released alone, it would open the window's menu.
+            let keep = vk == ALT;
+            if keep && !self.held.contains(&vk) {
+                self.held.push(vk);
             }
-            self.held.push(vk);
-            return (true, Some(Event::Held(modifiers(&self.down))));
+            return (keep, (!repeat).then(|| Event::Held(modifiers(&self.down))));
         }
         let held = modifiers(&self.down);
-        if vk == u32::from(VK_TAB.0) && held == Combo::default() {
+        // Tab and Shift + Tab move the focus on, as usual.
+        if vk == u32::from(VK_TAB.0) && !held.ctrl && !held.alt && !held.win {
             return (false, Some(Event::Tabbed));
         }
-        if repeat {
+        if self.held.contains(&vk) {
             return (true, None);
         }
         self.held.push(vk);
@@ -191,85 +190,77 @@ unsafe extern "system" fn proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 mod tests {
     use super::*;
 
-    fn listening() -> Keys {
-        Keys {
-            listening: true,
+    const ESCAPE: u32 = 0x1B;
+    const TAB: u32 = 0x09;
+
+    fn combo(ctrl: bool, alt: bool, shift: bool, vk: u16) -> Combo {
+        Combo {
+            ctrl,
+            alt,
+            shift,
+            vk,
             ..Default::default()
         }
     }
 
     #[test]
-    fn a_shortcut_is_read_and_every_key_of_it_kept() {
-        let mut k = listening();
-        let ctrl_alt = Combo {
-            ctrl: true,
-            alt: true,
-            ..Default::default()
-        };
+    fn a_shortcut_is_read_and_its_keys_kept_from_the_window() {
+        let mut k = Keys::default();
+        let ctrl = combo(true, false, false, 0);
+        let ctrl_alt = combo(true, true, false, 0);
         assert_eq!(
             k.key(CTRL, true, false),
-            (
-                true,
-                Some(Event::Held(Combo {
-                    ctrl: true,
-                    ..Default::default()
-                }))
-            )
+            (false, Some(Event::Held(ctrl))),
+            "Ctrl does nothing alone"
         );
-        assert_eq!(k.key(ALT, true, false), (true, Some(Event::Held(ctrl_alt))));
+        assert_eq!(
+            k.key(ALT, true, false),
+            (true, Some(Event::Held(ctrl_alt))),
+            "Alt alone opens the menu"
+        );
         assert_eq!(k.key(ALT, true, false), (true, None), "auto-repeat");
         assert_eq!(
             k.key(0x4D, true, false),
-            (
-                true,
-                Some(Event::Pressed(Combo {
-                    vk: 0x4D,
-                    ..ctrl_alt
-                }))
-            )
+            (true, Some(Event::Pressed(combo(true, true, false, 0x4D))))
         );
         assert_eq!(k.key(0x4D, true, false), (true, None), "auto-repeat");
-        // Recorded: the releases of what was kept are kept, and nothing else.
-        k.listening = false;
         assert_eq!(k.key(0x4D, false, false), (true, None));
-        assert_eq!(k.key(0x41, true, false), (false, None));
-        assert_eq!(k.key(ALT, false, false), (true, None));
-        assert_eq!(k.key(CTRL, false, false), (true, None));
-        assert!(k.held.is_empty());
+        assert_eq!(k.key(ALT, false, false), (true, Some(Event::Held(ctrl))));
+        assert_eq!(
+            k.key(CTRL, false, false),
+            (false, Some(Event::Held(Combo::default())))
+        );
+        assert!(k.held.is_empty() && k.down.is_empty());
     }
 
     #[test]
     fn altgr_reads_as_ctrl_alt() {
         // AltGr comes as Ctrl, then Alt.
-        let mut k = listening();
+        let mut k = Keys::default();
         k.key(CTRL, true, false);
         k.key(ALT, true, false);
         let (_, e) = k.key(0x33, true, false);
-        assert_eq!(
-            e,
-            Some(Event::Pressed(Combo {
-                ctrl: true,
-                alt: true,
-                vk: 0x33,
-                ..Default::default()
-            }))
-        );
+        assert_eq!(e, Some(Event::Pressed(combo(true, true, false, 0x33))));
     }
 
     #[test]
     fn escape_cancels_tab_moves_on_and_narrator_keeps_its_keys() {
-        let mut k = listening();
-        assert_eq!(k.key(0x1B, true, false), (true, Some(Event::Cancelled)));
-        let mut k = listening();
-        assert_eq!(k.key(0x09, true, false), (false, Some(Event::Tabbed)));
-        let mut k = listening();
+        let mut k = Keys::default();
+        assert_eq!(k.key(ESCAPE, true, false), (true, Some(Event::Cancelled)));
+        let mut k = Keys::default();
+        assert_eq!(k.key(TAB, true, false), (false, Some(Event::Tabbed)));
+        // Shift + Tab goes back: Shift reaches the window, and so does Tab.
+        let mut k = Keys::default();
+        assert!(!k.key(SHIFT, true, false).0);
+        assert_eq!(k.key(TAB, true, false), (false, Some(Event::Tabbed)));
+        let mut k = Keys::default();
         assert_eq!(k.key(0x14, true, false), (false, None), "CapsLock");
         assert_eq!(
             k.key(0x4D, true, true),
             (false, None),
             "with Narrator's key held"
         );
-        // A release the hook never saw pressed goes through.
-        assert_eq!(k.key(CTRL, false, false), (false, None));
+        // A release the hook never kept goes through.
+        assert_eq!(k.key(0x4D, false, false), (false, None));
     }
 }

@@ -81,6 +81,9 @@ fn translate(english: &'static str, french: bool) -> &'static str {
             "Choisissez une lettre, un chiffre, une touche F ou une flèche."
         }
         "Add Alt or Win to that key." => "Ajoutez Alt ou Win à cette touche.",
+        "Alt alone is not enough: add Ctrl, Shift or Win." => {
+            "Alt seul ne suffit pas : ajoutez Ctrl, Maj ou Win."
+        }
         "On your keyboard, {key} types {char}. Choose another one." => {
             "Sur votre clavier, {key} tape {char}. Choisissez-en un autre."
         }
@@ -143,6 +146,7 @@ mod tests {
             "Removed.",
             "Choose a letter, a digit, an F key or an arrow.",
             "Add Alt or Win to that key.",
+            "Alt alone is not enough: add Ctrl, Shift or Win.",
             "On your keyboard, {key} types {char}. Choose another one.",
             "ShojiScreens uses {key} to place windows. The keyboard shortcut stays as it was.",
             "The preset {name} already uses {key}. The keyboard shortcut stays as it was.",

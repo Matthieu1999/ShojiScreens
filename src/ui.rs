@@ -57,9 +57,9 @@ struct State {
     dividers_model: Rc<VecModel<DividerView>>,
     preset: Option<usize>,
     presets: PresetsTab,
-    /// While a keyboard shortcut is recorded: stops it after a while, or when the window is
-    /// left.
-    recording: Option<Timer>,
+    /// While a keyboard shortcut is recorded: the id of the preset it is for, and what stops
+    /// it after a while, or when the window is left.
+    recording: Option<(String, Timer)>,
 }
 
 /// The open settings window, found by its title in either interface language.
@@ -654,10 +654,11 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
         if name.is_empty() {
             ui.set_name_flash(NAME_KEPT);
         } else if name != s.settings.presets[i].name {
+            let old = s.settings.presets[i].name.clone();
             s.settings.presets[i].name = s.settings.free_preset_name(name, Some(i));
             save(ui, s);
             // It works either way, by the preset's id; its name follows the preset's.
-            desktop::rename(&s.settings.presets[i].id, &s.settings.presets[i].name);
+            desktop::rename(&s.settings.presets[i].id, &old, &s.settings.presets[i].name);
             ui.set_name_flash(NAME_SAVED);
             show_presets(ui, s);
             show_preset_name(ui, s);
@@ -701,7 +702,7 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     });
     on!(on_remove_desktop_shortcut, |ui, s| {
         let Some(p) = s.current_preset() else { return };
-        if let Err(e) = desktop::remove(&p.id) {
+        if let Err(e) = desktop::remove(&p.id, &p.name) {
             ui.set_error(e.into());
         }
         show_activate_from(ui, s);
@@ -733,7 +734,8 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
                         with(&w, &st, stop_recording);
                     }
                 });
-                s.recording = Some(timer);
+                let preset = s.current_preset().map(|p| p.id.clone()).unwrap_or_default();
+                s.recording = Some((preset, timer));
             });
         });
     }
@@ -909,9 +911,9 @@ fn preset_command(id: &str) -> String {
 
 /// What a recorded key does: refused, or saved as the preset's keyboard shortcut.
 fn on_recorded(ui: &SettingsWindow, s: &mut State, event: Event) {
-    if s.recording.is_none() {
+    let Some(preset) = s.recording.as_ref().map(|(id, _)| id.clone()) else {
         return;
-    }
+    };
     let french = i18n::french();
     let c = match event {
         Event::Held(c) => {
@@ -940,6 +942,14 @@ fn on_recorded(ui: &SettingsWindow, s: &mut State, event: Event) {
     if !c.alt && !c.win {
         return show_shortcut_message(ui, false, tr("Add Alt or Win to that key."));
     }
+    // Alt alone with a key is an app's: Alt + F4 closes windows, Alt + a letter opens menus.
+    if !c.win && !c.ctrl && !c.shift {
+        return show_shortcut_message(
+            ui,
+            false,
+            tr("Alt alone is not enough: add Ctrl, Shift or Win."),
+        );
+    }
     if let Some(typed) = c.typed_character() {
         let text = tr("On your keyboard, {key} types {char}. Choose another one.")
             .replace("{key}", &key)
@@ -953,7 +963,8 @@ fn on_recorded(ui: &SettingsWindow, s: &mut State, event: Event) {
                 .replace("{key}", &key);
         return show_shortcut_message(ui, false, &text);
     }
-    let Some(i) = s.preset.filter(|&i| i < s.settings.presets.len()) else {
+    // The preset recording began for, even if another one is shown now.
+    let Some(i) = s.settings.presets.iter().position(|p| p.id == preset) else {
         return;
     };
     let other = s
@@ -1041,7 +1052,7 @@ fn show_activate_from(ui: &SettingsWindow, s: &State) {
         .map(|c| c.label(i18n::french()))
         .unwrap_or_default();
     ui.set_preset_shortcut(key.into());
-    ui.set_desktop_shortcut(preset.is_some_and(|p| !desktop::find(&p.id).is_empty()));
+    ui.set_desktop_shortcut(preset.is_some_and(|p| !desktop::find(&p.id, &p.name).is_empty()));
 }
 
 // What a rename or a dialog did, shown by the preset's name: see `name-flash` in settings.slint.

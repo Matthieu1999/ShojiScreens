@@ -34,12 +34,22 @@ fn folder() -> Result<PathBuf, String> {
     }
 }
 
-/// The shortcuts on the Desktop that activate preset `id` with this executable.
-pub fn find(id: &str) -> Vec<PathBuf> {
+/// The shortcuts on the Desktop that `create` made for preset `id` named `name`, and that still
+/// activate it with this executable. Only files named after the preset are opened: the Desktop
+/// can hold many shortcuts, some of them only in OneDrive until opened.
+pub fn find(id: &str, name: &str) -> Vec<PathBuf> {
     let (Ok(dir), Ok(exe)) = (folder(), std::env::current_exe()) else {
         return Vec::new();
     };
-    let wanted = arguments(id);
+    let (base, wanted) = (file_name(name).to_lowercase(), arguments(id));
+    let ours = |stem: &str| {
+        let stem = stem.to_lowercase();
+        stem == base
+            || stem
+                .strip_prefix(&format!("{base} ("))
+                .and_then(|n| n.strip_suffix(')'))
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+    };
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -47,8 +57,11 @@ pub fn find(id: &str) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")))
+        .filter(|p| p.file_stem().and_then(|s| s.to_str()).is_some_and(ours))
         .filter(|p| {
-            read(p).is_some_and(|(target, args)| same_file(&target, &exe) && args == wanted)
+            read(p).is_some_and(|(target, args)| {
+                target.as_os_str().eq_ignore_ascii_case(exe.as_os_str()) && args == wanted
+            })
         })
         .collect()
 }
@@ -66,13 +79,6 @@ fn read(path: &Path) -> Option<(PathBuf, String)> {
         let mut args = [0u16; 1024];
         link.GetArguments(&mut args).ok()?;
         Some((PathBuf::from(wide(&target)), wide(&args)))
-    }
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
     }
 }
 
@@ -108,8 +114,8 @@ pub fn create(id: &str, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Deletes the preset's shortcuts from the Desktop, at the user's request.
-pub fn remove(id: &str) -> Result<(), String> {
-    for path in find(id) {
+pub fn remove(id: &str, name: &str) -> Result<(), String> {
+    for path in find(id, name) {
         std::fs::remove_file(&path)
             .map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
     }
@@ -118,9 +124,9 @@ pub fn remove(id: &str) -> Result<(), String> {
 
 /// Renames the preset's shortcuts after its new name, when no other file has it. They work
 /// either way: they find the preset by its id.
-pub fn rename(id: &str, name: &str) {
+pub fn rename(id: &str, old: &str, name: &str) {
     let Ok(dir) = folder() else { return };
-    for path in find(id) {
+    for path in find(id, old) {
         let to = dir.join(format!("{}.lnk", file_name(name)));
         if !to.exists() {
             let _ = std::fs::rename(&path, &to);
@@ -206,7 +212,11 @@ mod tests {
         assert_eq!(first, dir.join("Morning.lnk"));
         let second = create("12345678", "Morning").unwrap();
         assert_eq!(second, dir.join("Morning (2).lnk"), "the name was taken");
-        assert_eq!(find("0badcafe"), std::slice::from_ref(&first));
+        assert_eq!(find("0badcafe", "Morning"), std::slice::from_ref(&first));
+        assert!(
+            find("0badcafe", "Evening").is_empty(),
+            "only files named after the preset"
+        );
         // Its own identity for the taskbar was saved with it.
         let app_id = unsafe {
             let link: IShellLinkW =
@@ -223,13 +233,18 @@ mod tests {
             value.to_string()
         };
         assert_eq!(app_id, "ShojiScreens.Preset.0badcafe");
-        rename("12345678", "Evening");
-        assert_eq!(find("12345678"), [dir.join("Evening.lnk")]);
-        remove("0badcafe").unwrap();
-        assert!(!first.exists());
-        assert!(find("0badcafe").is_empty());
         assert_eq!(
-            find("12345678").len(),
+            find("12345678", "Morning"),
+            std::slice::from_ref(&second),
+            "named Morning (2)"
+        );
+        rename("12345678", "Morning", "Evening");
+        assert_eq!(find("12345678", "Evening"), [dir.join("Evening.lnk")]);
+        remove("0badcafe", "Morning").unwrap();
+        assert!(!first.exists());
+        assert!(find("0badcafe", "Morning").is_empty());
+        assert_eq!(
+            find("12345678", "Evening").len(),
             1,
             "the other preset's shortcut stays"
         );
