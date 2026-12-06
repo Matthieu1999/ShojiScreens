@@ -24,6 +24,7 @@ pub struct Colors {
     pub background: COLORREF,
     pub zone: COLORREF,
     pub accent: COLORREF,
+    pub text: COLORREF,
 }
 
 pub fn colors() -> Colors {
@@ -36,12 +37,14 @@ pub fn colors() -> Colors {
             background: COLORREF(0x0020_2020),
             zone: COLORREF(0x0050_5050),
             accent,
+            text: COLORREF(0x00FF_FFFF),
         }
     } else {
         Colors {
             background: COLORREF(0x00F3_F3F3),
             zone: COLORREF(0x00CC_CCCC),
             accent,
+            text: COLORREF(0x0000_0000),
         }
     }
 }

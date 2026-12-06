@@ -46,6 +46,9 @@ ShojiScreens stays in the notification area and uses almost no memory.
 
 1. Drag a window by its title bar to the top of a monitor. The snap bar shows that monitor's favorite layouts.
 2. Hover a zone. It lights up, and a preview shows where the window will go.
+   To cover several zones, hold Ctrl and hover a second zone of the same layout: one shape lights
+   up over both, and any zone between them, and the window covers it all. Let go of Ctrl to go back
+   to one zone.
 3. Release the mouse to place the window there. Move away from the bar, or press Escape, to cancel.
 
 Right-click the tray icon to pause ShojiScreens or quit it.
@@ -56,6 +59,24 @@ notifies you when it is on.
 - **Explorer restarts:** Windows only applies the change once Explorer restarts. ShojiScreens
   restarts it for you, so the taskbar disappears for a moment and File Explorer windows close.
 
+## Keyboard
+
+| Keys | Result |
+| --- | --- |
+| Win + Ctrl + Alt + 1 to 9 | the active window in that zone |
+| Win + Ctrl + Alt + ← ↑ → ↓ | the active window in the zone beside it, then on the next monitor |
+
+- The digits work on the top row and on the numeric keypad (with Num Lock on).
+- Each monitor uses one layout for these keys, its first snap bar layout until you choose another
+  one in Monitors, under "Layout used by keyboard shortcuts".
+- The arrows go by position: in a 2 × 2 grid, → from zone 1 goes to zone 3. They skip empty space,
+  go on to the monitor beside it, and never wrap around. For zone 10 and up, use the arrows.
+- A small snap bar shows for a moment where the window went, with the zones numbered. When nothing
+  moves, it says why, for example "4 columns has zones 1 to 4."
+- Windows of apps running as administrator cannot be moved; the bar says so.
+- Turn the keys off in General. If another app already uses one of them, General says which.
+  Pausing ShojiScreens from the tray releases every key.
+
 ## Settings
 
 There are three ways to open the settings: click the tray icon, run `shojiscreens settings`,
@@ -64,6 +85,8 @@ or launch ShojiScreens again from the Start menu while it runs.
 ![The Layouts tab: the layout list, and the editor showing a custom layout whose second zone is selected with space around its window, and whose last zone is empty space. Each window shows its size in pixels, and the panel below sets the space](docs/images/layout-editor.png)
 
 - **Monitors**: your monitors as Windows arranges them, and the layouts of the snap bar, in order.
+  - While keyboard shortcuts are on, the layout the keys use on the selected monitor, with its zone
+    numbers, and "Change layout…" to choose another one.
   - All monitors share one list.
   - Tick "Use its own layouts on this monitor" to give a monitor a list of its own.
   - Each monitor's snap bar can also be turned off.
@@ -84,7 +107,8 @@ or launch ShojiScreens again from the Start menu while it runs.
   - Built-in layouts keep their lines and zones, but their space and empty zones can be set too.
   - Changes are saved as you make them.
 - **Presets**: see below.
-- **General**: start with Windows, the Windows snap bar switch, and About.
+- **General**: start with Windows, the Windows snap bar switch, the keyboard shortcuts switch, and
+  About.
 - **Help**: how each part of ShojiScreens works.
 
 The settings window runs in its own process and uses no memory once closed.
@@ -120,7 +144,19 @@ it shows what you select:
 Click the preset's name to rename it: Enter or a click elsewhere saves the name, Escape keeps the
 old one. Above the map, Activate says what it will do before you click it.
 
-Activate a preset with "Activate", from the Presets item of the tray menu, or with
+Under "Activate it from", in the preset's panel:
+
+- **Keyboard shortcut**: click Set, then press the keys, or Escape to cancel. The keys need Alt or
+  Win. A key that types a character with AltGr on one of your keyboard layouts is refused (on
+  AZERTY, Ctrl + Alt + 3 types #), and so are the keys that place windows and another preset's
+  keys. If another app already uses the keys, they are saved but do nothing until it lets go.
+- **Desktop shortcut**: Create puts a shortcut named after the preset on your desktop. Right-click
+  it to pin it to Start or the taskbar. It keeps working when the preset is renamed; Remove deletes
+  it.
+- **Command line**: Copy command copies `shojiscreens preset --id <id>`.
+
+Activate a preset with "Activate", its keyboard shortcut, its desktop shortcut, from the Presets
+item of the tray menu (which shows each preset's keyboard shortcut), or with
 `shojiscreens preset "<name>"`. Open windows are taken most recently used first, one per zone.
 Launched apps are placed as soon as their window appears, within 15 seconds. A monitor that is
 not connected is skipped.
@@ -133,6 +169,7 @@ layout of its first app, and an app whose zone is taken moves to a free zone.
 ```
 shojiscreens snap <layout> <zone> [--monitor <n>] [--app <exe> [--launch]]
 shojiscreens preset <name>
+shojiscreens preset --id <id>
 shojiscreens list [--json]
 shojiscreens settings
 shojiscreens quit
@@ -163,7 +200,10 @@ or with `--app` the most recently used window of that app (an executable name su
 | `shojiscreens preset "Morning"` | every app of the Morning preset in its zone |
 
 `preset` exits with an error listing what it could not place, for example an app that did not
-start in time.
+start in time. Started by a keyboard or desktop shortcut, where there is no console, it shows them
+in a notification instead. `preset --id <id>` finds the preset by its id, which a rename does not
+change: Copy command and desktop shortcuts use it, and `list` shows it. One preset is activated at
+a time.
 
 ShojiScreens is a Windows app, so PowerShell does not wait for it. To read its output, pipe it:
 `shojiscreens list | Out-Host`.
@@ -201,10 +241,15 @@ The snap bar's layouts are in the same file.
 {
   "favorites": ["wide-center", "main-and-side", "grid-3x2"],
   "monitors": {
-    "<monitor id>": { "own_favorites": true, "favorites": ["rows-2"], "snap_bar": true }
+    "<monitor id>": { "own_favorites": true, "favorites": ["rows-2"], "snap_bar": true, "keyboard_layout": "grid-2x2" }
   }
 }
 ```
+
+`keyboard` turns the keys that place windows on or off; it is on when missing. A monitor's
+`keyboard_layout` is the layout they use there, its first snap bar layout when missing. Each preset
+has an `id` of 8 hexadecimal digits, given when missing, and an optional `shortcut` such as
+`"Ctrl+Alt+M"`, `"Win+Alt+Num1"` or `"Alt+Shift+F9"`.
 
 A layout's space around windows is its `spacing`, in pixels at 100 % display scale. With
 `all_around`, `all` applies to the screen edges and between windows; otherwise `top`, `right`,

@@ -4,16 +4,20 @@
 mod app;
 mod apps;
 mod cli;
+mod desktop;
+mod hotkeys;
 mod i18n;
 mod layout;
 mod monitors;
 mod place;
 mod presets;
+mod recorder;
 mod settings;
 mod snapbar;
 mod system;
 mod ui;
 mod update;
+mod zonekeys;
 
 use std::process::ExitCode;
 

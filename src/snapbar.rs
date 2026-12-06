@@ -1,5 +1,9 @@
 //! The snap bar: while a window is dragged to the top of a monitor, the monitor's favorite
 //! layouts appear. Hovering a zone previews it, and dropping the window there places it.
+//! Holding Ctrl and hovering a second zone of the same layout spans both.
+//!
+//! The same window also shows the mini snap bar for a moment after a keyboard shortcut: one
+//! layout with its zones numbered and the target lit, or a line saying why nothing moved.
 
 use std::cell::RefCell;
 
@@ -8,28 +12,45 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, EndPaint, FillRect, GetStockObject, HDC, InvalidateRect, NULL_BRUSH,
-    NULL_PEN, PAINTSTRUCT, PS_SOLID, RoundRect, SRCCOPY, SelectObject,
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+    CreateSolidBrush, DT_CALCRECT, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK,
+    DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, GetDC,
+    GetStockObject, HDC, HFONT, InvalidateRect, NULL_BRUSH, NULL_PEN, PAINTSTRUCT, PS_SOLID,
+    ReleaseDC, RoundRect, SRCCOPY, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{
+    CLSID_AccPropServices, IAccPropServices, LiveSetting_Property_GUID, NotifyWinEvent, Polite,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClientRect, HWND_TOPMOST, LWA_ALPHA, RegisterClassW,
-    SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes,
-    SetWindowPos, ShowWindow, WM_ERASEBKGND, WM_PAINT, WNDCLASSW, WNDPROC, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CHILDID_SELF, CreateWindowExW, DefWindowProcW, EVENT_OBJECT_LIVEREGIONCHANGED, GetClientRect,
+    HWND_TOPMOST, LWA_ALPHA, OBJID_CLIENT, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW,
+    ShowWindow, WM_ERASEBKGND, WM_PAINT, WNDCLASSW, WNDPROC, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::layout::Layout;
 use crate::monitors::Monitor;
 use crate::settings::Settings;
 use crate::system::{self, Colors};
 
-/// What the bar and the preview paint, in client coordinates: each zone of each thumbnail,
-/// and whether it takes windows.
+/// What the bar and the preview paint, in client coordinates.
 struct View {
+    /// Each zone of each thumbnail, and whether it takes windows.
     thumbs: Vec<Vec<(RECT, bool)>>,
-    hover: Option<(usize, usize)>,
+    /// The zones painted in the accent color.
+    lit: Vec<(usize, usize)>,
+    /// One accent shape over a span of zones, gutters included.
+    span: Option<RECT>,
+    /// Zone numbers, as the keyboard shortcuts count them.
+    numbers: bool,
+    /// A line under the thumbnail, and where.
+    text: Option<(RECT, String)>,
+    scale: f64,
     colors: Colors,
 }
 
@@ -52,6 +73,16 @@ struct Shown {
     windows: Vec<Vec<Option<RECT>>>,
     thumbs: Vec<RECT>,
     hover: Option<(usize, usize)>,
+    /// The zone hovered first while Ctrl is held: the span goes from it to `hover`.
+    anchor: Option<(usize, usize)>,
+}
+
+impl Shown {
+    /// The layout and the two ends of a span, when Ctrl spans two zones of one layout.
+    fn span(&self) -> Option<(usize, usize, usize)> {
+        let ((l, z), (al, az)) = (self.hover?, self.anchor?);
+        (l == al && z != az).then_some((l, az, z))
+    }
 }
 
 impl SnapBar {
@@ -93,8 +124,10 @@ impl SnapBar {
             );
             Ok::<_, windows::core::Error>(hwnd)
         };
+        let bar = window(w!("ShojiScreens.Bar"), 255, Some(bar_proc))?;
+        live_region(bar);
         Ok(SnapBar {
-            bar: window(w!("ShojiScreens.Bar"), 255, Some(bar_proc))?,
+            bar,
             preview: window(w!("ShojiScreens.Preview"), 90, Some(preview_proc))?,
             shown: None,
         })
@@ -105,14 +138,24 @@ impl SnapBar {
         let Some(monitor) = monitors.iter().find(|m| inside(m.area, cursor)) else {
             return self.hide();
         };
+        // Read here rather than from messages: this thread gets no keyboard input.
+        let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL.0.into()) } < 0;
         if let Some(s) = &mut self.shown {
             let margin = px(48.0, s.scale);
             if s.monitor.id == monitor.id
                 && (inside(inflate(s.rect, margin), cursor) || near_top(cursor, monitor, s.scale))
             {
                 let hover = hit(s, cursor);
-                if hover != s.hover {
+                // The first zone hovered with Ctrl anchors the span, until Ctrl is released or
+                // another layout is hovered.
+                let anchor = match (ctrl, hover) {
+                    (false, _) => None,
+                    (true, Some(h)) if s.anchor.is_none_or(|a| a.0 != h.0) => Some(h),
+                    (true, _) => s.anchor,
+                };
+                if hover != s.hover || anchor != s.anchor {
                     s.hover = hover;
+                    s.anchor = anchor;
                     self.refresh();
                 }
                 return;
@@ -140,26 +183,21 @@ impl SnapBar {
             windows,
             thumbs,
             hover: None,
+            anchor: None,
         });
-        unsafe {
-            let _ = SetWindowPos(
-                self.bar,
-                Some(HWND_TOPMOST),
-                rect.left,
-                rect.top,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
+        self.show_bar(rect);
         self.refresh();
     }
 
-    /// Where the window goes for the zone under the cursor, in screen coordinates.
+    /// Where the window goes for the zone, or the span, under the cursor, in screen coordinates.
     pub fn target(&self) -> Option<RECT> {
         let s = self.shown.as_ref()?;
         let (l, z) = s.hover?;
-        *s.windows.get(l)?.get(z)?
+        let window = (*s.windows.get(l)?.get(z)?)?;
+        match s.span() {
+            Some((l, a, _)) => Some(union(window, s.windows[l][a]?)),
+            None => Some(window),
+        }
     }
 
     pub fn hide(&mut self) {
@@ -171,12 +209,121 @@ impl SnapBar {
         }
     }
 
-    /// Repaints the bar, and moves the preview to the hovered zone.
+    /// The mini snap bar: `layout` with its zones numbered and `lit` lit, and `text` under it,
+    /// at the top of `monitor`. Screen readers hear `announce`. Hidden by `hide`.
+    pub fn flash(
+        &mut self,
+        monitor: &Monitor,
+        layout: Option<(&Layout, &[usize])>,
+        text: Option<&str>,
+        announce: &str,
+    ) {
+        if self.shown.is_some() {
+            return;
+        }
+        let scale = monitor.scale();
+        let (pad, gap) = (px(10.0, scale), px(6.0, scale));
+        let thumb = layout.map(|_| geometry(1, monitor.area, monitor.work, scale).1[0]);
+        let (tw, th) = thumb.map_or((0, 0), |t| (t.right - t.left, t.bottom - t.top));
+        let text_size = text.map(|t| measure(t, px(280.0, scale).max(tw), scale));
+        let (xw, xh) = text_size.unwrap_or((0, 0));
+        let width = tw.max(xw) + 2 * pad;
+        let height = pad
+            + th
+            + if text.is_some() && thumb.is_some() {
+                gap
+            } else {
+                0
+            }
+            + xh
+            + pad;
+        let left = monitor.area.left + (monitor.area.right - monitor.area.left - width) / 2;
+        let top = monitor.area.top + px(12.0, scale);
+        let inset = px(2.0, scale);
+        let mut thumbs = Vec::new();
+        let mut lit = Vec::new();
+        if let (Some((layout, zones)), Some(t)) = (layout, thumb) {
+            let at = RECT {
+                left: (width - tw) / 2,
+                top: pad,
+                right: (width - tw) / 2 + tw,
+                bottom: pad + th,
+            };
+            thumbs.push(
+                layout
+                    .zones(at)
+                    .into_iter()
+                    .zip(layout.usable())
+                    .map(|(z, usable)| (deflate(z, inset), usable))
+                    .collect(),
+            );
+            lit = zones.iter().map(|&z| (0, z)).collect();
+            debug_assert_eq!(t.right - t.left, tw);
+        }
+        let text = text.map(|t| {
+            let y = height - pad - xh;
+            (
+                RECT {
+                    left: pad,
+                    top: y,
+                    right: width - pad,
+                    bottom: y + xh,
+                },
+                t.to_string(),
+            )
+        });
+        VIEW.with_borrow_mut(|v| {
+            *v = Some(View {
+                thumbs,
+                lit,
+                span: None,
+                numbers: true,
+                text,
+                scale,
+                colors: system::colors(),
+            })
+        });
+        unsafe {
+            let _ = ShowWindow(self.preview, SW_HIDE);
+        }
+        self.show_bar(RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        });
+        unsafe {
+            let _ = InvalidateRect(Some(self.bar), None, false);
+            let _ = SetWindowTextW(self.bar, &HSTRING::from(announce));
+            NotifyWinEvent(
+                EVENT_OBJECT_LIVEREGIONCHANGED,
+                self.bar,
+                OBJID_CLIENT.0,
+                CHILDID_SELF as i32,
+            );
+        }
+    }
+
+    fn show_bar(&self, rect: RECT) {
+        unsafe {
+            let _ = SetWindowPos(
+                self.bar,
+                Some(HWND_TOPMOST),
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    /// Repaints the bar, and moves the preview to the hovered zone or span.
     fn refresh(&self) {
         let Some(s) = &self.shown else { return };
         let (dx, dy) = (s.rect.left, s.rect.top);
         let inset = px(2.0, s.scale);
-        let thumbs = s
+        let thumbs: Vec<Vec<(RECT, bool)>> = s
             .layouts
             .iter()
             .zip(&s.thumbs)
@@ -186,20 +333,28 @@ impl SnapBar {
                     .zip(l.usable())
                     .map(|(z, usable)| {
                         let r = RECT {
-                            left: z.left - dx + inset,
-                            top: z.top - dy + inset,
-                            right: z.right - dx - inset,
-                            bottom: z.bottom - dy - inset,
+                            left: z.left - dx,
+                            top: z.top - dy,
+                            right: z.right - dx,
+                            bottom: z.bottom - dy,
                         };
-                        (r, usable)
+                        (deflate(r, inset), usable)
                     })
                     .collect()
             })
             .collect();
+        let (lit, span) = match s.span() {
+            Some((l, a, b)) => (Vec::new(), Some(union(thumbs[l][a].0, thumbs[l][b].0))),
+            None => (s.hover.into_iter().collect(), None),
+        };
         VIEW.with_borrow_mut(|v| {
             *v = Some(View {
                 thumbs,
-                hover: s.hover,
+                lit,
+                span,
+                numbers: false,
+                text: None,
+                scale: s.scale,
                 colors: system::colors(),
             })
         });
@@ -236,6 +391,27 @@ impl SnapBar {
     }
 }
 
+/// Lets screen readers read the mini snap bar's text when it changes: Windows reads a window's
+/// name, and a live region is announced without taking the focus.
+fn live_region(hwnd: HWND) {
+    unsafe {
+        let Ok(services) = CoCreateInstance::<_, IAccPropServices>(
+            &CLSID_AccPropServices,
+            None,
+            CLSCTX_INPROC_SERVER,
+        ) else {
+            return;
+        };
+        let _ = services.SetHwndProp(
+            hwnd,
+            OBJID_CLIENT.0 as u32,
+            CHILDID_SELF,
+            LiveSetting_Property_GUID,
+            &VARIANT::from(Polite.0),
+        );
+    }
+}
+
 /// The zone under the cursor, unless it is empty space.
 fn hit(s: &Shown, cursor: POINT) -> Option<(usize, usize)> {
     let l = s.thumbs.iter().position(|t| inside(*t, cursor))?;
@@ -264,6 +440,19 @@ fn inflate(r: RECT, d: i32) -> RECT {
         top: r.top - d,
         right: r.right + d,
         bottom: r.bottom + d,
+    }
+}
+
+fn deflate(r: RECT, d: i32) -> RECT {
+    inflate(r, -d)
+}
+
+fn union(a: RECT, b: RECT) -> RECT {
+    RECT {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
     }
 }
 
@@ -303,6 +492,53 @@ fn geometry(count: usize, area: RECT, work: RECT, scale: f64) -> (RECT, Vec<RECT
         })
         .collect();
     (bar, thumbs)
+}
+
+fn font(size: f64, scale: f64, weight: u32) -> HFONT {
+    unsafe {
+        CreateFontW(
+            -px(size, scale),
+            0,
+            0,
+            0,
+            weight as i32,
+            0,
+            0,
+            0,
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            0,
+            w!("Segoe UI"),
+        )
+    }
+}
+
+const TEXT_SIZE: f64 = 13.0;
+
+/// The size `text` takes, wrapped at `max_width`.
+fn measure(text: &str, max_width: i32, scale: f64) -> (i32, i32) {
+    unsafe {
+        let dc = GetDC(None);
+        let f = font(TEXT_SIZE, scale, FW_NORMAL.0);
+        let old = SelectObject(dc, f.into());
+        let mut r = RECT {
+            right: max_width,
+            ..Default::default()
+        };
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        DrawTextW(
+            dc,
+            &mut wide,
+            &mut r,
+            DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_CENTER,
+        );
+        SelectObject(dc, old);
+        let _ = DeleteObject(f.into());
+        ReleaseDC(None, dc);
+        (r.right - r.left, r.bottom - r.top)
+    }
 }
 
 unsafe extern "system" fn bar_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -361,6 +597,13 @@ fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
         );
         let old_pen = SelectObject(mem, GetStockObject(NULL_PEN));
         let radius = 8;
+        let round = |color, r: &RECT| {
+            let brush = CreateSolidBrush(color);
+            let old_brush = SelectObject(mem, brush.into());
+            let _ = RoundRect(mem, r.left, r.top, r.right, r.bottom, radius, radius);
+            SelectObject(mem, old_brush);
+            let _ = DeleteObject(brush.into());
+        };
         // Empty space is only outlined: no window goes there.
         let outline = CreatePen(PS_SOLID, 1, view.colors.zone);
         for (l, zones) in thumbs.iter().enumerate() {
@@ -373,20 +616,64 @@ fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
                     SelectObject(mem, GetStockObject(NULL_PEN));
                     continue;
                 }
-                let color = if view.hover == Some((l, z)) {
-                    view.colors.accent
-                } else {
-                    view.colors.zone
-                };
-                let brush = CreateSolidBrush(color);
-                let old_brush = SelectObject(mem, brush.into());
-                let _ = RoundRect(mem, r.left, r.top, r.right, r.bottom, radius, radius);
-                SelectObject(mem, old_brush);
-                let _ = DeleteObject(brush.into());
+                let lit = view.lit.contains(&(l, z));
+                round(
+                    if lit {
+                        view.colors.accent
+                    } else {
+                        view.colors.zone
+                    },
+                    r,
+                );
             }
+        }
+        if let Some(span) = view.span.filter(|_| !preview) {
+            round(view.colors.accent, &span);
         }
         SelectObject(mem, old_pen);
         let _ = DeleteObject(outline.into());
+        if !preview {
+            SetBkMode(mem, TRANSPARENT);
+            if view.numbers {
+                let f = font(11.0, view.scale, FW_SEMIBOLD.0);
+                let old_font = SelectObject(mem, f.into());
+                for (l, zones) in thumbs.iter().enumerate() {
+                    for (z, (r, usable)) in zones.iter().enumerate() {
+                        // Too narrow for a number to read: left blank.
+                        if !usable || r.right - r.left < px(14.0, view.scale) {
+                            continue;
+                        }
+                        let lit = view.lit.contains(&(l, z));
+                        SetTextColor(mem, if lit { white() } else { view.colors.text });
+                        let mut wide: Vec<u16> = (z + 1).to_string().encode_utf16().collect();
+                        let mut r = *r;
+                        DrawTextW(
+                            mem,
+                            &mut wide,
+                            &mut r,
+                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                        );
+                    }
+                }
+                SelectObject(mem, old_font);
+                let _ = DeleteObject(f.into());
+            }
+            if let Some((r, text)) = &view.text {
+                let f = font(TEXT_SIZE, view.scale, FW_NORMAL.0);
+                let old_font = SelectObject(mem, f.into());
+                SetTextColor(mem, view.colors.text);
+                let mut wide: Vec<u16> = text.encode_utf16().collect();
+                let mut r = *r;
+                DrawTextW(
+                    mem,
+                    &mut wide,
+                    &mut r,
+                    DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
+                );
+                SelectObject(mem, old_font);
+                let _ = DeleteObject(f.into());
+            }
+        }
         let _ = BitBlt(
             hdc,
             0,
@@ -402,6 +689,10 @@ fn paint(hdc: HDC, client: RECT, view: &View, preview: bool) {
         let _ = DeleteObject(bitmap.into());
         let _ = DeleteDC(mem);
     }
+}
+
+fn white() -> windows::Win32::Foundation::COLORREF {
+    windows::Win32::Foundation::COLORREF(0x00FF_FFFF)
 }
 
 #[cfg(test)]
@@ -455,5 +746,64 @@ mod tests {
         let (bar, _) = geometry(12, narrow, narrow, 1.5);
         assert!(bar.right - bar.left <= 1280 * 9 / 10);
         assert!(bar.left >= 0);
+    }
+
+    fn shown(layout: &str, hover: (usize, usize), anchor: Option<(usize, usize)>) -> Shown {
+        let layout = crate::layout::builtins()
+            .into_iter()
+            .find(|l| l.id == layout)
+            .unwrap();
+        let (rect, thumbs) = geometry(1, AREA, WORK, 1.0);
+        Shown {
+            monitor: crate::monitors::Monitor {
+                id: "m".into(),
+                name: "m".into(),
+                number: 1,
+                primary: true,
+                area: AREA,
+                work: WORK,
+                handle: Default::default(),
+            },
+            scale: 1.0,
+            rect,
+            windows: vec![layout.windows(WORK, 1.0)],
+            layouts: vec![layout],
+            thumbs,
+            hover: Some(hover),
+            anchor,
+        }
+    }
+
+    #[test]
+    fn ctrl_spans_from_the_first_zone_to_the_hovered_one() {
+        let bar = |s: Shown| SnapBar {
+            bar: HWND::default(),
+            preview: HWND::default(),
+            shown: Some(s),
+        };
+        // Half and two quarters: zone 1 the left half, 2 and 3 the right quarters.
+        let one = bar(shown("half-and-quarters", (0, 1), None));
+        assert_eq!(
+            one.target(),
+            Some(RECT {
+                left: 2560,
+                top: 0,
+                right: 5120,
+                bottom: 696
+            })
+        );
+        let span = bar(shown("half-and-quarters", (0, 1), Some((0, 0))));
+        assert_eq!(
+            span.target(),
+            Some(RECT {
+                left: 0,
+                top: 0,
+                right: 5120,
+                bottom: 1392
+            })
+        );
+        // The same zone twice is no span.
+        let same = bar(shown("half-and-quarters", (0, 1), Some((0, 1))));
+        assert_eq!(same.target(), one.target());
     }
 }

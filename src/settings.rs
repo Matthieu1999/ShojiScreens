@@ -27,6 +27,8 @@ pub struct Settings {
     /// What is set on built-in layouts, by layout id: their lines and zones are fixed.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub builtin_layouts: BTreeMap<String, BuiltinSettings>,
+    /// Win + Ctrl + Alt + 1 to 9 and the arrows place the active window. On when missing.
+    pub keyboard: bool,
 }
 
 /// What can be set on a built-in layout: its spacing, and its zones' settings by zone number.
@@ -52,6 +54,7 @@ impl Default for Settings {
             monitors: BTreeMap::new(),
             presets: Vec::new(),
             builtin_layouts: BTreeMap::new(),
+            keyboard: true,
         }
     }
 }
@@ -60,8 +63,14 @@ impl Default for Settings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preset {
+    /// Unique and stable, in hexadecimal: `preset --id <id>`, desktop shortcuts and keyboard
+    /// shortcuts find the preset by it, whatever its name. Given when missing: see `give_ids`.
+    pub id: String,
     /// Unique: the tray menu and `preset "<name>"` use it.
     pub name: String,
+    /// The keyboard shortcut that activates it, as `hotkeys::Combo` writes it. Empty: none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub shortcut: String,
     /// By monitor id. The preset leaves the other monitors as they are.
     pub monitors: BTreeMap<String, PresetMonitor>,
     /// The format before version 0.4, read once and moved into `monitors`.
@@ -175,6 +184,9 @@ pub struct MonitorSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_favorites: Option<bool>,
     pub snap_bar: bool,
+    /// The layout keyboard shortcuts use on this monitor. None: its first snap bar layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keyboard_layout: Option<String>,
 }
 
 impl Default for MonitorSettings {
@@ -184,6 +196,7 @@ impl Default for MonitorSettings {
             favorites: default_favorites(),
             own_favorites: None,
             snap_bar: true,
+            keyboard_layout: None,
         }
     }
 }
@@ -293,6 +306,49 @@ impl Settings {
 
     pub fn preset(&self, name: &str) -> Option<&Preset> {
         self.presets.iter().find(|p| p.name == name)
+    }
+
+    pub fn preset_by_id(&self, id: &str) -> Option<&Preset> {
+        self.presets.iter().find(|p| p.id == id)
+    }
+
+    /// Gives every preset without a valid id, or with the id of a preset before it, a new one.
+    /// Returns whether it gave any: the settings window then saves them, so they stay.
+    pub fn give_ids(&mut self) -> bool {
+        let mut seen: Vec<String> = Vec::new();
+        let mut changed = false;
+        for i in 0..self.presets.len() {
+            let id = &self.presets[i].id;
+            let valid = id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit());
+            if !valid || seen.contains(id) {
+                let fresh = self.free_preset_id();
+                self.presets[i].id = fresh;
+                changed = true;
+            }
+            seen.push(self.presets[i].id.clone());
+        }
+        changed
+    }
+
+    /// A random id that no preset has: 8 lowercase hexadecimal digits.
+    pub fn free_preset_id(&self) -> String {
+        use std::hash::BuildHasher;
+        // Each RandomState is seeded by the system's random source.
+        let random = std::collections::hash_map::RandomState::new();
+        (0u64..)
+            .map(|n| format!("{:08x}", random.hash_one(n) as u32))
+            .find(|id| !self.presets.iter().any(|p| &p.id == id))
+            .unwrap_or_default()
+    }
+
+    /// The layout keyboard shortcuts use on a monitor: the one chosen in Monitors if it still
+    /// exists, otherwise its first snap bar layout.
+    pub fn keyboard_layout(&self, monitor_id: &str) -> Option<Layout> {
+        self.monitor(monitor_id)
+            .keyboard_layout
+            .and_then(|id| self.layout(&id))
+            .or_else(|| self.favorites(monitor_id).into_iter().next())
+            .or_else(|| self.layout("columns-2"))
     }
 
     /// `name`, or `name 2`, `name 3`... so that no other preset has it.
@@ -692,6 +748,62 @@ mod tests {
         // Back to nothing set: nothing is kept.
         s.set_builtin(&layout::builtins()[3]);
         assert!(s.builtin_layouts.is_empty());
+    }
+
+    #[test]
+    fn presets_get_stable_unique_ids_and_keep_their_shortcut() {
+        let mut s = Settings::default();
+        for name in ["A", "B", "C"] {
+            s.presets.push(Preset::named(name.into()));
+        }
+        s.presets[1].id = "0000abcd".into();
+        s.presets[2].id = "0000abcd".into(); // a hand-edited copy
+        s.presets[2].shortcut = "Ctrl+Alt+M".into();
+        assert!(s.give_ids());
+        assert_eq!(s.presets[1].id, "0000abcd", "a valid id is kept");
+        let ids: Vec<String> = s.presets.iter().map(|p| p.id.clone()).collect();
+        assert!(
+            ids.iter()
+                .all(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        );
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+        assert!(!s.give_ids(), "nothing left to give");
+        assert_eq!(s.preset_by_id(&ids[2]).map(|p| p.name.as_str()), Some("C"));
+
+        let path = temp_file("ids.json", "");
+        s.save_to(&path).unwrap();
+        let loaded = Settings::load_from(&path).unwrap();
+        assert_eq!(loaded, s);
+        assert_eq!(loaded.presets[2].shortcut, "Ctrl+Alt+M");
+    }
+
+    #[test]
+    fn keyboard_shortcuts_are_on_unless_turned_off_and_use_the_chosen_layout() {
+        let old = temp_file(
+            "no-keyboard.json",
+            r#"{ "favorites": ["rows-2", "columns-3"] }"#,
+        );
+        let mut s = Settings::load_from(&old).unwrap();
+        assert!(s.keyboard, "a file from before keeps the keys on");
+        assert_eq!(
+            s.keyboard_layout("m").unwrap().id,
+            "rows-2",
+            "the first snap bar layout"
+        );
+        s.monitors.insert(
+            "m".into(),
+            MonitorSettings {
+                keyboard_layout: Some("grid-2x2".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.keyboard_layout("m").unwrap().id, "grid-2x2");
+        s.monitors.get_mut("m").unwrap().keyboard_layout = Some("deleted".into());
+        assert_eq!(s.keyboard_layout("m").unwrap().id, "rows-2");
+        s.keyboard = false;
+        let path = temp_file("keyboard-off.json", "");
+        s.save_to(&path).unwrap();
+        assert!(!Settings::load_from(&path).unwrap().keyboard);
     }
 
     #[test]
