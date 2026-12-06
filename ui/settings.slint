@@ -3554,6 +3554,7 @@ export component SettingsWindow inherits Window {
         property <string> message: root.notice == 1 ? @tr("Activating \"{}\"…", root.notice-text)
             : root.notice == 2 ? @tr("\"{}\" activated.", root.notice-text)
             : root.notice == 3 ? @tr("Some apps were not placed: {}", root.notice-text)
+            : root.notice == 5 ? @tr("Command not copied: a command line would misread this preset's name. Rename it without quotation marks, $ or `.")
             : @tr("Copied: {}", root.notice-text);
         width: min(root.width - 48px, message-text.preferred-width + 32px);
         height: message-text.preferred-height + 20px;

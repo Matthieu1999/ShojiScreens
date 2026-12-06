@@ -336,6 +336,9 @@ msgstr "Capturer mes fenêtres"
 msgid "Copied: {}"
 msgstr "Copié : {}"
 
+msgid "Command not copied: a command line would misread this preset's name. Rename it without quotation marks, $ or `."
+msgstr "Commande non copiée : une ligne de commande lirait mal le nom de ce préréglage. Renommez-le sans guillemets, $ ni `."
+
 msgid "Copy command"
 msgstr "Copier la commande"
 

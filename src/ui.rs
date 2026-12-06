@@ -651,7 +651,9 @@ fn wire(ui: &SettingsWindow, state: &Rc<RefCell<State>>) {
     }
     on!(on_copy_preset_command, |ui, s| {
         let Some(p) = s.current_preset() else { return };
-        let command = format!("shojiscreens preset \"{}\"", p.name);
+        let Some(command) = preset_command(&p.name) else {
+            return notify(ui, NOTICE_NOT_COPIED, p.name.clone());
+        };
         match system::copy_text(find_window(), &command) {
             Ok(()) => notify(ui, NOTICE_COPIED, command),
             Err(e) => ui.set_error(e.into()),
@@ -809,6 +811,16 @@ const NOTICE_ACTIVATING: i32 = 1;
 const NOTICE_ACTIVATED: i32 = 2;
 const NOTICE_PROBLEMS: i32 = 3;
 const NOTICE_COPIED: i32 = 4;
+const NOTICE_NOT_COPIED: i32 = 5;
+
+/// The command that activates a preset, to paste in PowerShell, cmd or a launcher, or None when
+/// its name would not stay one plain argument there: inside double quotes, PowerShell still runs
+/// `$(…)` and reads ` as an escape, and a quote, PowerShell's curly ones included, or a line break
+/// ends the argument. Characters such as & | < > ^ % ' are plain text inside double quotes.
+fn preset_command(name: &str) -> Option<String> {
+    let unsafe_char = |c: char| matches!(c, '"' | '“' | '”' | '„' | '$' | '`') || c.is_control();
+    (!name.contains(unsafe_char)).then(|| format!("shojiscreens preset \"{name}\""))
+}
 
 // What a rename or a dialog did, shown by the preset's name: see `name-flash` in settings.slint.
 const NAME_SAVED: i32 = 1;
@@ -2102,6 +2114,29 @@ fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copied_command_keeps_the_preset_name_one_plain_argument() {
+        assert_eq!(
+            preset_command("Morning").as_deref(),
+            Some("shojiscreens preset \"Morning\"")
+        );
+        assert_eq!(
+            preset_command("R&D | <tests> ^ 50% 'été' (1)").as_deref(),
+            Some("shojiscreens preset \"R&D | <tests> ^ 50% 'été' (1)\"")
+        );
+        for name in [
+            "Evil $(calc)",
+            "a`\"; calc; `\"",
+            "say \"hi\"",
+            "curly “quote”",
+            "low „quote",
+            "two\nlines",
+            "tab\there",
+        ] {
+            assert_eq!(preset_command(name), None, "{name:?}");
+        }
+    }
 
     #[test]
     fn the_grid_list_groups_built_in_layouts_by_shape() {
