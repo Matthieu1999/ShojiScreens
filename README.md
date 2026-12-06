@@ -243,7 +243,7 @@ iscc installer\shojiscreens.iss
 ```
 
 The executable is `target\release\shojiscreens.exe`, and the installer is in `target\installer`.
-The pre-push hook builds both before every push. GitHub builds them again after each merge to `main`.
+The pre-push hook builds both before every push. GitHub builds them only on demand (Actions > CI > Run workflow).
 
 - **Icon:** `assets\make-icon.ps1` draws it at every size and writes `assets\shojiscreens.ico`
   and `.png`.
@@ -273,7 +273,10 @@ git config core.hooksPath .githooks
   and only pushes of the current commit.
 - `reference-transaction` then marks the pushed commit as passed on GitHub, with the `local-ci` status
   that pull requests require. It needs the GitHub CLI (`gh`), signed in. GitHub does not run the CI on
-  pull requests.
+  pull requests, nor after a merge.
+- A pull request merges only when it is up to date with `main`, so `main` holds what the hook tested.
+  After another merge, merge `main` into the branch locally and push again. GitHub's "Update branch"
+  button makes a commit that no hook tested, so it gets no `local-ci` status.
 
 ## Publishing a release
 
